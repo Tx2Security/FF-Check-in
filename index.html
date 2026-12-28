@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Firefly Check-In</title>
+<title>Gate Check-In</title>
 <link rel="manifest" href="manifest.json">
 <meta name="theme-color" content="#17324d">
 <link rel="apple-touch-icon" href="icon-192.png">
@@ -33,9 +33,10 @@ dialog form{display:grid;gap:8px}
 <div id="app"></div>
 <dialog id="dlg"></dialog>
 
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
 <script>
 /* ===== SETTINGS: easy things to change ===== */
-const APP_NAME = "Firefly Check-In";
+const APP_NAME = "Gate Check-In";
 const LOGOUT_MINUTES = 0;            // 0 = stay signed in; 15 = sign out after 15 idle minutes
 // Add an employee field here and it appears in the form, search, import and export.
 const FIELDS = [
@@ -47,16 +48,70 @@ const FIELDS = [
   {key:"notes",   label:"Notes",         aliases:["notes","note","comments"]}
 ];
 
-/* ===== DATA ===== */
-const KEY = "gateCheckinData";
+/* ===== CONNECTION: paste your two values from Supabase ===== */
+const SUPABASE_URL = "PASTE_PROJECT_URL";
+const SUPABASE_KEY = "PASTE_PUBLISHABLE_KEY";   // never the secret or service_role key
+
+/* ===== DATA (shared by all devices) ===== */
 let db = {officers:[], people:[], groups:[], log:[]};
 let user = null, view = "gate", filter = "", groupFilter = "", idle;
-try { db = JSON.parse(localStorage.getItem(KEY)) || db; }
-catch(e) { alert("Saved data could not be read. Do not enter anything; restore a backup."); }
+let sb, saved = new Map(), queue = Promise.resolve(), redraw;
 
+// Every record is stored as one row: kind + id + data.
+function rows(){
+  return new Map([
+    ...db.people.map(p=>["people",p.id,p]),
+    ...db.log.map(v=>["log",v.id,v]),
+    ...db.groups.map(g=>["groups",g,{name:g}])
+  ].map(([kind,id,data])=>[kind+"|"+id,{kind,id,data:JSON.parse(JSON.stringify(data))}]));
+}
+const same = (a,b) => a && JSON.stringify(a.data,Object.keys(a.data).sort())===JSON.stringify(b.data,Object.keys(b.data).sort());
+
+// Sends only what changed on this device.
 function save(){
-  try { localStorage.setItem(KEY, JSON.stringify(db)); }
-  catch(e) { alert("NOT SAVED. This browser is blocking or out of storage. Download a backup now."); }
+  const now=rows(), changed=[...now].filter(([k,r])=>!same(saved.get(k),r)).map(x=>x[1]);
+  const gone=[...saved].filter(([k])=>!now.has(k)).map(x=>x[1]);
+  saved=now;
+  queue=queue.then(async()=>{
+    for(let i=0;i<changed.length;i+=500) check(await sb.from("records").upsert(changed.slice(i,i+500)));
+    for(const r of gone) check(await sb.from("records").delete().match({kind:r.kind,id:r.id}));
+  }).catch(async e=>{ alert("NOT SAVED: "+e.message+"\nCheck the connection, then try again."); await load(); });
+}
+function check(res){ if(res.error) throw res.error; return res.data; }
+
+async function load(){
+  try{
+    let all=[];
+    for(let from=0;;from+=1000){
+      const part=check(await sb.from("records").select("kind,id,data").order("kind").order("id").range(from,from+999));
+      all=all.concat(part); if(part.length<1000) break;
+    }
+    const of=k=>all.filter(r=>r.kind===k).map(r=>r.data);
+    db={officers:check(await sb.from("officers").select("*").order("name")), people:of("people"), log:of("log"), groups:of("groups").map(g=>g.name)};
+    saved=rows(); refresh();
+  }catch(e){ alert("Could not load records: "+e.message); }
+}
+// Redraws after changes, without interrupting typing or an open form.
+function refresh(){
+  clearTimeout(redraw);
+  redraw=setTimeout(()=>{ if(!user || $("#dlg").open) return;
+    if(view!=="admin" && $("#list")) list(); else render(); },300);
+}
+
+async function start(){
+  if(!window.supabase || SUPABASE_URL.startsWith("PASTE")){ $("#app").innerHTML="<p>Not connected. Check the internet and the Supabase values in index.html.</p>"; return; }
+  sb=supabase.createClient(SUPABASE_URL,SUPABASE_KEY);   // stays signed in until Sign out
+  const {data}=await sb.auth.getSession();
+  if(data.session) await enter(data.session.user.id); else render();
+  sb.channel("records").on("postgres_changes",{event:"*",schema:"public",table:"records"},()=>{
+    clearTimeout(start.t); start.t=setTimeout(()=>{ if(user) queue=queue.then(load); },500);
+  }).subscribe();
+  document.addEventListener("visibilitychange",()=>{ if(!document.hidden && user) queue=queue.then(load); });
+}
+async function enter(id){
+  const res=await sb.from("officers").select("*").eq("user_id",id).maybeSingle();
+  if(!res.data){ alert(res.error?res.error.message:"This account is not on the officer list."); if(!res.error) await sb.auth.signOut(); return render(); }
+  user=res.data; view="gate"; filter=""; await load(); resetIdle(); render();
 }
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => "&#"+c.charCodeAt(0)+";");
@@ -64,13 +119,6 @@ const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2,7
 const day = t => { const d=new Date(t); return d.getFullYear()+"-"+String(d.getMonth()+1).padStart(2,"0")+"-"+String(d.getDate()).padStart(2,"0"); };
 const time = t => t ? new Date(t).toLocaleString() : "";
 const openVisit = id => db.log.find(v => v.pid===id && !v.out);
-// Basic PIN scrambling. Keeps PINs from being readable, but is NOT strong security.
-const hash = s => { let h=5381; for(const c of s) h=(h*33 ^ c.charCodeAt(0))>>>0; return String(h); };
-
-/* Remembers who is signed in on this device, until Sign out. */
-const SESSION = "gateCheckinOfficer";
-function remember(id){ try { id ? localStorage.setItem(SESSION,id) : localStorage.removeItem(SESSION); } catch(e) {} }
-try { user = db.officers.find(o=>o.id===localStorage.getItem(SESSION)) || null; } catch(e) {}
 
 /* ===== SCREENS ===== */
 function render(){
@@ -115,28 +163,23 @@ function list(){
 }
 
 function loginScreen(){
-  const first = !db.officers.length;
   $("#app").innerHTML = `<header><h1>${APP_NAME}</h1></header>
-    <form class="box"><b>${first?"Create the supervisor account":"Officer sign in"}</b>
-    <input name="n" placeholder="Officer name or badge" required>
-    <input name="p" type="password" placeholder="PIN (4 or more characters)" minlength="4" required>
-    <button class="go">${first?"Create account":"Sign in"}</button></form>`;
-  $("form").onsubmit = e => {
+    <form class="box"><b>Officer sign in</b>
+    <input name="n" type="email" placeholder="Email" required>
+    <input name="p" type="password" placeholder="Password" required>
+    <button class="go">Sign in</button></form>`;
+  $("form").onsubmit = async e => {
     e.preventDefault();
-    const n=e.target.n.value.trim(), p=hash(e.target.p.value);
-    if(first){ user={id:uid(),name:n,pin:p,admin:true}; db.officers.push(user); save(); }
-    else user = db.officers.find(o=>o.name.toLowerCase()===n.toLowerCase() && o.pin===p);
-    if(!user) return alert("Name or PIN is wrong.");
-    remember(user.id); view="gate"; filter=""; resetIdle(); render();
+    const res=await sb.auth.signInWithPassword({email:e.target.n.value.trim(),password:e.target.p.value});
+    if(res.error) return alert(res.error.message);
+    await enter(res.data.user.id);
   };
 }
 
 function adminScreen(){
   $("main").innerHTML = `<h2>Officers</h2>
-    ${db.officers.map(o=>`<div class="row"><div class="info">${esc(o.name)} ${o.admin?"(supervisor)":""}</div>
-      <button data-act="pin" data-id="${o.id}">Reset PIN</button>
-      ${o.id!==user.id?`<button data-act="delOfficer" data-id="${o.id}">Remove</button>`:""}</div>`).join("")}
-    <button data-act="addOfficer">Add officer</button>
+    ${db.officers.map(o=>`<div class="row"><div class="info">${esc(o.name)} ${o.admin?"(supervisor)":""}</div></div>`).join("")}
+    <p>Add or remove officers in your Supabase dashboard.</p>
     <h2>Groups</h2>
     ${db.groups.map((g,i)=>`<div class="row"><div class="info">${esc(g)}</div><button data-act="delGroup" data-id="${i}">Delete</button></div>`).join("")}
     <button data-act="addGroup">Add group</button>
@@ -147,8 +190,9 @@ function adminScreen(){
     <label>Restore backup <input type="file" id="res" accept=".json"></label></div>`;
   $("#imp").onchange = e => e.target.files[0]?.text().then(importCSV);
   $("#res").onchange = e => e.target.files[0]?.text().then(t=>{
-    try{ const d=JSON.parse(t); if(!d.officers?.length||!d.people||!d.log||!d.groups) throw 0;
-      if(confirm("Replace ALL current data with this backup?")){ db=d; save(); remember(null); user=null; render(); }
+    try{ const d=JSON.parse(t); if(!d.people||!d.log||!d.groups) throw 0;
+      if(confirm("Replace ALL shared records with this backup, on every device?")){
+        d.log.forEach(v=>v.id=v.id||uid()); db={...db,people:d.people,log:d.log,groups:d.groups}; save(); render(); }
     }catch(x){ alert("That is not a valid backup file."); }
   });
 }
@@ -236,21 +280,13 @@ function dailyExport(){
 /* ===== BUTTON ACTIONS ===== */
 const actions={
   view:id=>{ view=id; render(); },
-  logout:()=>{ remember(null); user=null; $("#dlg").close(); render(); },
+  logout:async()=>{ await queue; await sb.auth.signOut({scope:"local"}); user=null; db={officers:[],people:[],groups:[],log:[]}; saved=new Map(); $("#dlg").close(); render(); },
   in:id=>{ const p=db.people.find(x=>x.id===id);
     if(openVisit(id)||p.deny) return;
-    db.log.push({pid:id,who:{...p},in:Date.now(),inBy:user.name}); save(); filter=""; render(); },
+    db.log.push({id:uid(),pid:id,who:{...p},in:Date.now(),inBy:user.name}); save(); filter=""; render(); },
   out:id=>{ const v=openVisit(id); v.out=Date.now(); v.outBy=user.name; save(); render(); },
   edit:id=>editPerson(id),
   daily:dailyExport,
-  addOfficer:()=>{
-    const n=prompt("Officer name or badge")?.trim(); if(!n) return;
-    if(db.officers.some(o=>o.name.toLowerCase()===n.toLowerCase())) return alert("That officer already exists.");
-    const p=prompt("Temporary PIN (4 or more characters)"); if(!p||p.length<4) return alert("Officer not added. PIN is too short.");
-    db.officers.push({id:uid(),name:n,pin:hash(p),admin:confirm("Make this officer a supervisor?")}); save(); render(); },
-  pin:id=>{ const p=prompt("New PIN (4 or more characters)"); if(!p||p.length<4) return;
-    db.officers.find(o=>o.id===id).pin=hash(p); save(); alert("PIN changed."); },
-  delOfficer:id=>{ if(confirm("Remove this officer?")){ db.officers=db.officers.filter(o=>o.id!==id); save(); render(); } },
   addGroup:()=>{ addGroup(prompt("Group name")?.trim()); save(); render(); },
   delGroup:i=>{ if(!confirm("Delete this group? Employees are kept.")) return;
     const [g]=db.groups.splice(i,1); db.people.forEach(p=>{ if(p.group===g) p.group=""; }); save(); render(); },
@@ -263,7 +299,7 @@ document.addEventListener("click",e=>{
 });
 function resetIdle(){ clearTimeout(idle); if(user && LOGOUT_MINUTES) idle=setTimeout(actions.logout, LOGOUT_MINUTES*60000); }
 ["click","keydown"].forEach(ev=>document.addEventListener(ev,resetIdle));
-render();
+start();
 if("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(()=>{});
 </script>
 </body>
