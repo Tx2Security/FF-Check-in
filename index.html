@@ -8,8 +8,6 @@
 <meta name="theme-color" content="#17324d">
 <link rel="apple-touch-icon" href="icon-192.png">
 <style>
-/* ===== COLORS: change these to restyle ===== */
-:root{--bg:#e9ecef;--card:#fff;--ink:#17202a;--mute:#5c6773;--line:#c9d0d8;--bar:#17324d;--go:#146c43;--stop:#a52a2a;--warn:#f2b705}
 *{box-sizing:border-box}
 body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.45 "Segoe UI",Roboto,Arial,sans-serif}
 header{background:var(--bar);color:#fff;padding:12px 16px;display:flex;gap:12px;flex-wrap:wrap;align-items:center;border-bottom:6px solid var(--warn)}
@@ -22,13 +20,13 @@ button:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid 
 .bar{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px}
 #search{flex:1;min-width:220px;font-size:20px}
 .row{background:var(--card);border:1px solid var(--line);border-left:8px solid var(--line);padding:10px 12px;margin-bottom:6px;display:flex;gap:8px;flex-wrap:wrap;align-items:center}
-.row.in{border-left-color:var(--go)}.row.deny{border-left-color:var(--stop);background:#fdeeee}
+.row.in{border-left-color:var(--go)}.row.deny{border-left-color:var(--stop);background:var(--denyRow)}
 .info{flex:1;min-width:200px}.info small{display:block;color:var(--mute)}
 form.box{background:var(--card);border:1px solid var(--line);padding:16px;display:grid;gap:8px;max-width:420px;margin:24px auto}
 dialog{border:1px solid var(--line);border-radius:6px;width:min(440px,94vw)}
 dialog form{display:grid;gap:8px}
-.row.term{background:#e4dcf0;border-left-color:#5b2a86}
-.tag{background:#5b2a86;color:#fff;padding:2px 8px;border-radius:3px;font-weight:700}
+.row.term{background:var(--termRow);border-left-color:var(--term)}
+.tag{background:var(--term);color:#fff;padding:2px 8px;border-radius:3px;font-weight:700}
 </style>
 </head>
 <body>
@@ -36,23 +34,14 @@ dialog form{display:grid;gap:8px}
 <dialog id="dlg"></dialog>
 
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
+<script src="config.js"></script>
 <script>
-/* ===== SETTINGS: easy things to change ===== */
-const APP_NAME = "Firefly Check-In";
-const LOGOUT_MINUTES = 0;            // 0 = stay signed in; 15 = sign out after 15 idle minutes
-// Add an employee field here and it appears in the form, search, import and export.
-const FIELDS = [
-  {key:"name",    label:"Name",          aliases:["name","full name","guest name"]},
-  {key:"title",   label:"Job title",     aliases:["job title","title","position"]},
-  {key:"vehicle", label:"Vehicle",       aliases:["vehicle","car","vehicle description"]},
-  {key:"plate",   label:"License plate", aliases:["license plate","plate","tag"]},
-  {key:"group",   label:"Group",         aliases:["group","groups","category","tags"]},
-  {key:"notes",   label:"Notes",         aliases:["notes","note","comments"]}
-];
-
-/* ===== CONNECTION: paste your two values from Supabase ===== */
-const SUPABASE_URL = "https://pzmcjlrhpbpncmcotklf.supabase.co";
-const SUPABASE_KEY = "sb_publishable_2yeA9jcEZCu5oDd4aYiO8A_-k-LIB7z";   // never the secret or service_role key
+/* Everything you can change is in config.js */
+const T = CONFIG.text, APP_NAME = CONFIG.appName, LOGOUT_MINUTES = CONFIG.logoutMinutes;
+const FIELDS = CONFIG.fields, SUPABASE_URL = CONFIG.supabaseUrl, SUPABASE_KEY = CONFIG.supabaseKey;
+document.title = APP_NAME;
+for(const [k,v] of Object.entries(CONFIG.colors)) document.documentElement.style.setProperty("--"+k,v);
+document.querySelector('meta[name="theme-color"]').content = CONFIG.colors.bar;
 
 /* ===== DATA (shared by all devices) ===== */
 let db = {officers:[], people:[], groups:[], log:[]};
@@ -123,30 +112,31 @@ const time = t => t ? new Date(t).toLocaleString() : "";
 const openVisit = id => db.log.find(v => v.pid===id && !v.out);
 
 /* Group rules. Capital letters don't matter. */
-const isBolo = p => /\bbolo\b/i.test(p.group||"");
-const isTerminated = p => /terminat/i.test(p.group||"");
+const hasWord = (p,words) => words.some(w=>(p.group||"").toLowerCase().includes(w.toLowerCase()));
+const isBolo = p => hasWord(p,CONFIG.bannedGroups);
+const isTerminated = p => hasWord(p,CONFIG.terminatedGroups);
 const isDenied = p => p.deny || isBolo(p);
 
-/* Total check-in limit. Resets with Check out all. Change 4 to change the default. */
-const DEFAULT_LIMIT = 4;
+/* Total check-in limit. Resets with Check out all. */
+const DEFAULT_LIMIT = CONFIG.defaultLimit;
 const limitOf = p => Number(p.limit) || DEFAULT_LIMIT;
 const used = p => db.log.filter(v=>v.pid===p.id && !v.cleared).length;
 
 /* ===== SCREENS ===== */
 function render(){
   if(!user) return loginScreen();
-  $("#app").innerHTML = `<header><h1>${APP_NAME} <small>v13</small></h1>
-    <span>${esc(user.name)}, ${db.log.filter(v=>!v.out).length} on site</span>
+  $("#app").innerHTML = `<header><h1>${APP_NAME} <small>v14</small></h1>
+    <span>${esc(user.name)}, ${db.log.filter(v=>!v.out).length} ${T.onSiteCount}</span>
     ${["gate","onsite","admin"].filter(v=>v!=="admin"||user.admin).map(v=>
-      `<button data-act="view" data-id="${v}">${{gate:"Gate",onsite:"On site",admin:"Admin"}[v]}</button>`).join("")}
-    <button data-act="logout">Sign out</button></header><main></main>`;
+      `<button data-act="view" data-id="${v}">${{gate:T.gate,onsite:T.onSite,admin:T.admin}[v]}</button>`).join("")}
+    <button data-act="logout">${T.signOut}</button></header><main></main>`;
   if(view==="admin") return adminScreen();
   $("main").innerHTML = `<div class="bar">
-    <input id="search" placeholder="Search name, plate, vehicle, title" value="${esc(filter)}">
-    <select id="gf"><option value="">All groups</option>${db.groups.map(g=>`<option ${g===groupFilter?"selected":""}>${esc(g)}</option>`).join("")}</select>
-    <button data-act="edit">Add employee</button>
-    <button data-act="daily">Export a day</button>
-    <button class="stop" data-act="allOut">Check out all</button></div><div id="list"></div>`;
+    <input id="search" placeholder="${T.search}" value="${esc(filter)}">
+    <select id="gf"><option value="">${T.allGroups}</option>${db.groups.map(g=>`<option ${g===groupFilter?"selected":""}>${esc(g)}</option>`).join("")}</select>
+    <button data-act="edit">${T.addEmployee}</button>
+    <button data-act="daily">${T.exportDay}</button>
+    <button class="stop" data-act="allOut">${T.checkOutAll}</button></div><div id="list"></div>`;
   $("#search").oninput = e => { filter=e.target.value; list(); };
   $("#gf").onchange = e => { groupFilter=e.target.value; list(); };
   list();
@@ -164,23 +154,23 @@ function list(){
     const v = openVisit(p.id);
     const count = used(p), limit = limitOf(p);
     return `<div class="row ${isDenied(p)?"deny":""} ${isTerminated(p)?"term":""} ${v&&!isDenied(p)&&!isTerminated(p)?"in":""}"><div class="info">
-      <b>${esc(p.name)}</b> ${isTerminated(p)?'<span class="tag">TERMINATED</span>':""} ${isDenied(p)?"<b>DO NOT ADMIT</b>":""}
+      <b>${esc(p.name)}</b> ${isTerminated(p)?`<span class="tag">${T.terminated}</span>`:""} ${isDenied(p)?`<b>${T.doNotAdmitBadge}</b>`:""}
       <small>${esc([p.title,p.group,p.vehicle,p.plate].filter(Boolean).join(" | "))}</small>
-      <small>${v?"In since "+time(v.in)+", checked in by "+esc(v.inBy):"Not on site"}. <b>Check-ins used: ${count} of ${limit}</b></small>
-      ${p.notes?`<small>Note: ${esc(p.notes)}</small>`:""}</div>
-      ${v?`<button class="stop" data-act="out" data-id="${p.id}">Check out</button>`
-         : isDenied(p)?"" : count>=limit?"<b>Limit reached</b>" : `<button class="go" data-act="in" data-id="${p.id}">Check in</button>`}
-      <button data-act="edit" data-id="${p.id}">Edit</button></div>`;
-  }).join("") || "<p>No matches. Check the spelling or add the employee.</p>";
+      <small>${v?T.inSince+" "+time(v.in)+", "+T.checkedInBy+" "+esc(v.inBy):T.notOnSite}. <b>${T.checkInsUsed}: ${count} ${T.of} ${limit}</b></small>
+      ${p.notes?`<small>${T.note}: ${esc(p.notes)}</small>`:""}</div>
+      ${v?`<button class="stop" data-act="out" data-id="${p.id}">${T.checkOut}</button>`
+         : isDenied(p)?"" : count>=limit?`<b>${T.limitReached}</b>` : `<button class="go" data-act="in" data-id="${p.id}">${T.checkIn}</button>`}
+      <button data-act="edit" data-id="${p.id}">${T.edit}</button></div>`;
+  }).join("") || T.noMatches;
   if(found.length>100) $("#list").insertAdjacentHTML("beforeend","<p>Showing first 100. Type to narrow the list.</p>");
 }
 
 function loginScreen(){
   $("#app").innerHTML = `<header><h1>${APP_NAME}</h1></header>
-    <form class="box"><b>Officer sign in</b>
-    <input name="n" type="email" placeholder="Email" required>
-    <input name="p" type="password" placeholder="Password" required>
-    <button class="go">Sign in</button></form>`;
+    <form class="box"><b>${T.officerSignIn}</b>
+    <input name="n" type="email" placeholder="${T.email}" required>
+    <input name="p" type="password" placeholder="${T.password}" required>
+    <button class="go">${T.signIn}</button></form>`;
   $("form").onsubmit = async e => {
     e.preventDefault();
     const res=await sb.auth.signInWithPassword({email:e.target.n.value.trim(),password:e.target.p.value});
@@ -190,19 +180,19 @@ function loginScreen(){
 }
 
 function adminScreen(){
-  $("main").innerHTML = `<h2>Officers</h2>
+  $("main").innerHTML = `<h2>${T.officers}</h2>
     ${db.officers.map(o=>`<div class="row"><div class="info">${esc(o.name)} ${o.admin?"(supervisor)":""}</div>
-      <button data-act="pw" data-id="${o.user_id}">Reset password</button>
-      ${o.user_id!==user.user_id?`<button data-act="delOfficer" data-id="${o.user_id}">Remove</button>`:""}</div>`).join("")}
-    <button data-act="addOfficer">Add officer</button>
-    <h2>Groups</h2>
-    ${db.groups.map((g,i)=>`<div class="row"><div class="info">${esc(g)}</div><button data-act="delGroup" data-id="${i}">Delete</button></div>`).join("")}
-    <button data-act="addGroup">Add group</button>
-    <h2>Data</h2><div class="bar">
-    <label>Import names (CSV) <input type="file" id="imp" accept=".csv"></label>
-    <button data-act="exportPeople">Export names (CSV)</button>
-    <button data-act="backup">Download backup</button>
-    <label>Restore backup <input type="file" id="res" accept=".json"></label></div>`;
+      <button data-act="pw" data-id="${o.user_id}">${T.resetPassword}</button>
+      ${o.user_id!==user.user_id?`<button data-act="delOfficer" data-id="${o.user_id}">${T.remove}</button>`:""}</div>`).join("")}
+    <button data-act="addOfficer">${T.addOfficer}</button>
+    <h2>${T.groups}</h2>
+    ${db.groups.map((g,i)=>`<div class="row"><div class="info">${esc(g)}</div><button data-act="delGroup" data-id="${i}">${T.delete}</button></div>`).join("")}
+    <button data-act="addGroup">${T.addGroup}</button>
+    <h2>${T.data}</h2><div class="bar">
+    <label>${T.importNames} <input type="file" id="imp" accept=".csv"></label>
+    <button data-act="exportPeople">${T.exportNames}</button>
+    <button data-act="backup">${T.downloadBackup}</button>
+    <label>${T.restoreBackup} <input type="file" id="res" accept=".json"></label></div>`;
   $("#imp").onchange = e => e.target.files[0]?.text().then(importCSV);
   $("#res").onchange = e => e.target.files[0]?.text().then(t=>{
     try{ const d=JSON.parse(t); if(!d.people||!d.log||!d.groups) throw 0;
@@ -215,21 +205,21 @@ function adminScreen(){
 // Check-ins shown in a profile since the last Check out all.
 function history(id){
   const list=db.log.filter(v=>v.pid===id && !v.cleared).sort((a,b)=>b.in-a.in);
-  return `<div><b>Check-ins</b>${list.map(v=>`<div>${esc(time(v.in))}, checked in by ${esc(v.inBy)}</div>`).join("")||"<div>None since the last Check out all.</div>"}</div>`;
+  return `<div><b>${T.checkIns}</b>${list.map(v=>`<div>${esc(time(v.in))}, ${T.checkedInBy} ${esc(v.inBy)}</div>`).join("")||`<div>${T.noHistory}</div>`}</div>`;
 }
 
 /* ===== ADD / EDIT EMPLOYEE ===== */
 function editPerson(id){
   const p = db.people.find(x=>x.id===id) || {};
-  $("#dlg").innerHTML = `<form method="dialog"><b>${id?"Edit":"Add"} employee</b>
+  $("#dlg").innerHTML = `<form method="dialog"><b>${id?T.editEmployee:T.newEmployee}</b>
     ${FIELDS.map(f=>`<label>${f.label}<br><input name="${f.key}" style="width:100%" value="${esc(p[f.key])}" ${f.key==="name"?"required":""} ${f.key==="group"?'list="groups"':""}></label>`).join("")}
-    <label>Total check-ins allowed<br><input name="limit" type="number" min="1" step="1" style="width:100%" value="${limitOf(p)}"></label>
+    <label>${T.limitLabel}<br><input name="limit" type="number" min="1" step="1" style="width:100%" value="${limitOf(p)}"></label>
     ${id?history(id):""}
     <datalist id="groups">${db.groups.map(g=>`<option value="${esc(g)}">`).join("")}</datalist>
-    <label><input type="checkbox" name="deny" ${p.deny?"checked":""}> Do not admit</label>
-    <button class="go" value="save">Save employee</button>
-    <button value="cancel" formnovalidate>Cancel</button>
-    ${id&&user.admin?'<button class="stop" value="delete" formnovalidate>Delete employee</button>':""}</form>`;
+    <label><input type="checkbox" name="deny" ${p.deny?"checked":""}> ${T.doNotAdmit}</label>
+    <button class="go" value="save">${T.saveEmployee}</button>
+    <button value="cancel" formnovalidate>${T.cancel}</button>
+    ${id&&user.admin?`<button class="stop" value="delete" formnovalidate>${T.deleteEmployee}</button>`:""}</form>`;
   const d=$("#dlg"), f=d.querySelector("form");
   d.returnValue="";
   d.onclose = () => {
@@ -312,17 +302,17 @@ async function officerCall(body){
 }
 function addOfficerForm(){
   const d=$("#dlg");
-  d.innerHTML=`<form><b>Add officer</b>
-    <input name="n" placeholder="Officer name" required>
+  d.innerHTML=`<form><b>${T.addOfficer}</b>
+    <input name="n" placeholder="${T.officerName}" required>
     <input name="e" type="email" placeholder="Email" required>
-    <input name="p" type="password" placeholder="Temporary password (8 or more)" minlength="8" autocomplete="new-password" required>
-    <label><input type="checkbox" name="a"> Supervisor</label>
-    <button class="go">Add officer</button><button type="button">Cancel</button></form>`;
+    <input name="p" type="password" placeholder="${T.tempPassword}" minlength="8" autocomplete="new-password" required>
+    <label><input type="checkbox" name="a"> ${T.supervisor}</label>
+    <button class="go">${T.addOfficer}</button><button type="button">${T.cancel}</button></form>`;
   const f=d.querySelector("form"); d.onclose=null;
   f.querySelector('[type=button]').onclick=()=>d.close();
   f.onsubmit=async e=>{ e.preventDefault(); const x=f.elements;
     const ok=await officerCall({action:"add",name:x.n.value.trim(),email:x.e.value.trim(),password:x.p.value,admin:x.a.checked});
-    if(ok){ d.close(); render(); alert("Officer added."); } };
+    if(ok){ d.close(); render(); alert(T.officerAdded); } };
   d.showModal();
 }
 
@@ -330,13 +320,13 @@ function addOfficerForm(){
 async function checkOutAll(){
   await queue; await load();
   const count=db.log.filter(v=>!v.out).length;
-  if(!count && !db.log.some(v=>!v.cleared)) return alert("No one is on site.");
+  if(!count && !db.log.some(v=>!v.cleared)) return alert(T.noOneOnSite);
   const d=$("#dlg"); d.onclose=null;
   d.innerHTML=`<form><b>Check out all ${count} on site?</b>
-    <span>This affects every device and cannot be undone. Enter your password.</span>
-    <input name="p" type="password" placeholder="Your password" autocomplete="off" required>
-    <button type="button" id="deny">Deny</button>
-    <button class="stop">Accept</button></form>`;
+    <span>${T.warning}</span>
+    <input name="p" type="password" placeholder="${T.yourPassword}" autocomplete="off" required>
+    <button type="button" id="deny">${T.deny}</button>
+    <button class="stop">${T.accept}</button></form>`;
   $("#deny").onclick=()=>d.close();
   const f=d.querySelector("form");
   f.onsubmit=async e=>{ e.preventDefault();
@@ -356,7 +346,7 @@ const actions={
   allOut:checkOutAll,
   addOfficer:addOfficerForm,
   pw:async id=>{ const p=prompt("New password (8 or more characters)"); if(!p) return;
-    if(await officerCall({action:"password",id,password:p})) alert("Password changed."); },
+    if(await officerCall({action:"password",id,password:p})) alert(T.passwordChanged); },
   delOfficer:async id=>{ if(confirm("Remove this officer's account?") && await officerCall({action:"remove",id})) render(); },
   view:id=>{ view=id; render(); },
   logout:async()=>{ await queue; await sb.auth.signOut({scope:"local"}); user=null; db={officers:[],people:[],groups:[],log:[]}; saved=new Map(); $("#dlg").close(); render(); },
