@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Tx2 GateKeeper</title>
+<title>Firefly Check-In</title>
 <link rel="manifest" href="manifest.json">
 <meta name="theme-color" content="#17324d">
 <link rel="apple-touch-icon" href="icon-192.png">
@@ -41,6 +41,7 @@ dialog form{display:grid;gap:8px}
 const T = CONFIG.text, APP_NAME = CONFIG.appName, LOGOUT_MINUTES = CONFIG.logoutMinutes;
 const FIELDS = CONFIG.fields, SUPABASE_URL = CONFIG.supabaseUrl, SUPABASE_KEY = CONFIG.supabaseKey;
 document.title = APP_NAME;
+FIELDS.find(f=>f.key==="vehicle")?.aliases.push("vehicles");   // Guestlist heading
 for(const [k,v] of Object.entries(CONFIG.colors)) document.documentElement.style.setProperty("--"+k,v);
 document.querySelector('meta[name="theme-color"]').content = CONFIG.colors.bar;
 
@@ -288,7 +289,7 @@ function importCSV(text){
     if(old){ Object.assign(old,data); updated++; } else { db.people.push({id:uid(),...data}); added++; }
     addGroup(data.group);
   });
-  save(); view="gate"; filter=""; groupFilter=""; render(); alert(`Added ${added}, updated ${updated}.`);
+  save(); view="gate"; filter=""; groupFilter=""; render(); alert(`Added ${added}, updated ${updated}. Rows with vehicle info: ${rows.filter(r=>r[col(FIELDS.find(f=>f.key==="vehicle")?.aliases||[])]?.trim()).length}.`);
 }
 function download(name,text,type){
   const a=document.createElement("a");
