@@ -127,10 +127,15 @@ const isBolo = p => /\bbolo\b/i.test(p.group||"");
 const isTerminated = p => /terminat/i.test(p.group||"");
 const isDenied = p => p.deny || isBolo(p);
 
+/* Total check-in limit. It never resets. Change 4 to change the default. */
+const DEFAULT_LIMIT = 4;
+const limitOf = p => Number(p.limit) || DEFAULT_LIMIT;
+const used = p => db.log.filter(v=>v.pid===p.id).length;
+
 /* ===== SCREENS ===== */
 function render(){
   if(!user) return loginScreen();
-  $("#app").innerHTML = `<header><h1>${APP_NAME} <small>v8</small></h1>
+  $("#app").innerHTML = `<header><h1>${APP_NAME} <small>v11</small></h1>
     <span>${esc(user.name)}, ${db.log.filter(v=>!v.out).length} on site</span>
     ${["gate","onsite","admin"].filter(v=>v!=="admin"||user.admin).map(v=>
       `<button data-act="view" data-id="${v}">${{gate:"Gate",onsite:"On site",admin:"Admin"}[v]}</button>`).join("")}
@@ -157,14 +162,14 @@ function list(){
     .sort((a,b)=>a.name.localeCompare(b.name));
   $("#list").innerHTML = found.slice(0,100).map(p=>{
     const v = openVisit(p.id);
-    const today = db.log.filter(x=>x.pid===p.id && day(x.in)===day(Date.now())).length;
+    const count = used(p), limit = limitOf(p);
     return `<div class="row ${isDenied(p)?"deny":""} ${isTerminated(p)?"term":""} ${v&&!isDenied(p)&&!isTerminated(p)?"in":""}"><div class="info">
       <b>${esc(p.name)}</b> ${isTerminated(p)?'<span class="tag">TERMINATED</span>':""} ${isDenied(p)?"<b>DO NOT ADMIT</b>":""}
       <small>${esc([p.title,p.group,p.vehicle,p.plate].filter(Boolean).join(" | "))}</small>
-      <small>${v?"In since "+time(v.in):"Not on site"}. Check-ins today: ${today}</small>
+      <small>${v?"In since "+time(v.in):"Not on site"}. <b>Check-ins used: ${count} of ${limit}</b></small>
       ${p.notes?`<small>Note: ${esc(p.notes)}</small>`:""}</div>
       ${v?`<button class="stop" data-act="out" data-id="${p.id}">Check out</button>`
-         : isDenied(p)?"" : `<button class="go" data-act="in" data-id="${p.id}">Check in</button>`}
+         : isDenied(p)?"" : count>=limit?"<b>Limit reached</b>" : `<button class="go" data-act="in" data-id="${p.id}">Check in</button>`}
       <button data-act="edit" data-id="${p.id}">Edit</button></div>`;
   }).join("") || "<p>No matches. Check the spelling or add the employee.</p>";
   if(found.length>100) $("#list").insertAdjacentHTML("beforeend","<p>Showing first 100. Type to narrow the list.</p>");
@@ -207,11 +212,19 @@ function adminScreen(){
   });
 }
 
+// Check-ins shown in a profile since the last Check out all.
+function history(id){
+  const list=db.log.filter(v=>v.pid===id && !v.cleared).sort((a,b)=>b.in-a.in);
+  return `<div><b>Check-ins</b>${list.map(v=>`<div>${esc(time(v.in))}, checked in by ${esc(v.inBy)}</div>`).join("")||"<div>None since the last Check out all.</div>"}</div>`;
+}
+
 /* ===== ADD / EDIT EMPLOYEE ===== */
 function editPerson(id){
   const p = db.people.find(x=>x.id===id) || {};
   $("#dlg").innerHTML = `<form method="dialog"><b>${id?"Edit":"Add"} employee</b>
     ${FIELDS.map(f=>`<label>${f.label}<br><input name="${f.key}" style="width:100%" value="${esc(p[f.key])}" ${f.key==="name"?"required":""} ${f.key==="group"?'list="groups"':""}></label>`).join("")}
+    <label>Total check-ins allowed<br><input name="limit" type="number" min="1" step="1" style="width:100%" value="${limitOf(p)}"></label>
+    ${id?history(id):""}
     <datalist id="groups">${db.groups.map(g=>`<option value="${esc(g)}">`).join("")}</datalist>
     <label><input type="checkbox" name="deny" ${p.deny?"checked":""}> Do not admit</label>
     <button class="go" value="save">Save employee</button>
@@ -223,6 +236,7 @@ function editPerson(id){
     if(d.returnValue==="save"){
       FIELDS.forEach(x=>p[x.key]=f.elements[x.key].value.trim());
       p.deny=f.elements.deny.checked;
+      p.limit=Number(f.elements.limit.value)||DEFAULT_LIMIT;
       addGroup(p.group);
       if(!id){ p.id=uid(); db.people.push(p); }
     } else if(d.returnValue==="delete" && confirm("Delete "+p.name+"? Past visits stay in reports.")){
@@ -259,6 +273,7 @@ function importCSV(text){
   rows.forEach(r=>{
     const data={};
     FIELDS.forEach(f=>{ const i=col(f.aliases); if(i>=0 && r[i]?.trim()) data[f.key]=r[i].trim(); });
+    const lim=col(["check-in limit","daily limit"]); if(lim>=0 && Number(r[lim])>0) data.limit=Math.floor(Number(r[lim]));
     data.name = data.name || [r[first],r[last]].filter(Boolean).join(" ").trim();
     if(!data.name) return;
     // Matches on name (and plate if the file has one) so re-importing does not duplicate.
@@ -315,7 +330,7 @@ function addOfficerForm(){
 async function checkOutAll(){
   await queue; await load();
   const count=db.log.filter(v=>!v.out).length;
-  if(!count) return alert("No one is on site.");
+  if(!count && !db.log.some(v=>!v.cleared)) return alert("No one is on site.");
   const d=$("#dlg"); d.onclose=null;
   d.innerHTML=`<form><b>Check out all ${count} on site?</b>
     <span>This affects every device and cannot be undone. Enter your password.</span>
@@ -331,6 +346,7 @@ async function checkOutAll(){
     if(!d.open) return;
     const now=Date.now();
     db.log.filter(v=>!v.out).forEach(v=>{ v.out=now; v.outBy=user.name; });
+    db.log.forEach(v=>v.cleared=true);   // empties profile histories; exports keep every visit
     d.close(); save(); render();
   };
   d.showModal();
@@ -346,6 +362,7 @@ const actions={
   logout:async()=>{ await queue; await sb.auth.signOut({scope:"local"}); user=null; db={officers:[],people:[],groups:[],log:[]}; saved=new Map(); $("#dlg").close(); render(); },
   in:id=>{ const p=db.people.find(x=>x.id===id);
     if(openVisit(id)||isDenied(p)) return;
+    if(used(p)>=limitOf(p)) return alert("Check-in limit reached for "+p.name+".");
     db.log.push({id:uid(),pid:id,who:{...p},in:Date.now(),inBy:user.name}); save(); filter=""; render(); },
   out:id=>{ const v=openVisit(id); v.out=Date.now(); v.outBy=user.name; save(); render(); },
   edit:id=>editPerson(id),
@@ -353,7 +370,7 @@ const actions={
   addGroup:()=>{ addGroup(prompt("Group name")?.trim()); save(); render(); },
   delGroup:i=>{ if(!confirm("Delete this group? Employees are kept.")) return;
     const [g]=db.groups.splice(i,1); db.people.forEach(p=>{ if(p.group===g) p.group=""; }); save(); render(); },
-  exportPeople:()=>csv("employees.csv",[FIELDS.map(f=>f.label),...db.people.map(p=>FIELDS.map(f=>p[f.key]))]),
+  exportPeople:()=>csv("employees.csv",[[...FIELDS.map(f=>f.label),"Check-in limit"],...db.people.map(p=>[...FIELDS.map(f=>p[f.key]),limitOf(p)])]),
   backup:()=>download(`backup-${day(Date.now())}.json`,JSON.stringify(db),"application/json")
 };
 document.addEventListener("click",e=>{
