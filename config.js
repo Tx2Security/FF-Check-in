@@ -1,7 +1,7 @@
 // Change values between the quotes, save, upload, and reload the app.
 // Keep the quotes and commas. Don't rename the words before the colons.
 const CONFIG = {
-  appName: "Firefly Check-In",
+  appName: "Tx2 GateKeeper",
   defaultLimit: 4,        // check-ins allowed per person
   logoutMinutes: 0,       // 0 = stay signed in
 
