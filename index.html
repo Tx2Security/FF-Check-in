@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Firefly Check-In</title>
+<title>Gate Check-In</title>
 <link rel="manifest" href="manifest.json">
 <meta name="theme-color" content="#17324d">
 <link rel="apple-touch-icon" href="icon-192.png">
@@ -36,7 +36,7 @@ dialog form{display:grid;gap:8px}
 <script>
 /* ===== SETTINGS: easy things to change ===== */
 const APP_NAME = "Gate Check-In";
-const LOGOUT_MINUTES = 15;           // auto sign-out when idle
+const LOGOUT_MINUTES = 0;            // 0 = stay signed in; 15 = sign out after 15 idle minutes
 // Add an employee field here and it appears in the form, search, import and export.
 const FIELDS = [
   {key:"name",    label:"Name",          aliases:["name","full name","guest name"]},
@@ -66,6 +66,11 @@ const time = t => t ? new Date(t).toLocaleString() : "";
 const openVisit = id => db.log.find(v => v.pid===id && !v.out);
 // Basic PIN scrambling. Keeps PINs from being readable, but is NOT strong security.
 const hash = s => { let h=5381; for(const c of s) h=(h*33 ^ c.charCodeAt(0))>>>0; return String(h); };
+
+/* Remembers who is signed in on this device, until Sign out. */
+const SESSION = "gateCheckinOfficer";
+function remember(id){ try { id ? localStorage.setItem(SESSION,id) : localStorage.removeItem(SESSION); } catch(e) {} }
+try { user = db.officers.find(o=>o.id===localStorage.getItem(SESSION)) || null; } catch(e) {}
 
 /* ===== SCREENS ===== */
 function render(){
@@ -122,7 +127,7 @@ function loginScreen(){
     if(first){ user={id:uid(),name:n,pin:p,admin:true}; db.officers.push(user); save(); }
     else user = db.officers.find(o=>o.name.toLowerCase()===n.toLowerCase() && o.pin===p);
     if(!user) return alert("Name or PIN is wrong.");
-    view="gate"; filter=""; resetIdle(); render();
+    remember(user.id); view="gate"; filter=""; resetIdle(); render();
   };
 }
 
@@ -143,7 +148,7 @@ function adminScreen(){
   $("#imp").onchange = e => e.target.files[0]?.text().then(importCSV);
   $("#res").onchange = e => e.target.files[0]?.text().then(t=>{
     try{ const d=JSON.parse(t); if(!d.officers?.length||!d.people||!d.log||!d.groups) throw 0;
-      if(confirm("Replace ALL current data with this backup?")){ db=d; save(); user=null; render(); }
+      if(confirm("Replace ALL current data with this backup?")){ db=d; save(); remember(null); user=null; render(); }
     }catch(x){ alert("That is not a valid backup file."); }
   });
 }
@@ -231,7 +236,7 @@ function dailyExport(){
 /* ===== BUTTON ACTIONS ===== */
 const actions={
   view:id=>{ view=id; render(); },
-  logout:()=>{ user=null; $("#dlg").close(); render(); },
+  logout:()=>{ remember(null); user=null; $("#dlg").close(); render(); },
   in:id=>{ const p=db.people.find(x=>x.id===id);
     if(openVisit(id)||p.deny) return;
     db.log.push({pid:id,who:{...p},in:Date.now(),inBy:user.name}); save(); filter=""; render(); },
@@ -256,7 +261,7 @@ document.addEventListener("click",e=>{
   const b=e.target.closest("[data-act]");
   if(b && user) actions[b.dataset.act](b.dataset.id);
 });
-function resetIdle(){ clearTimeout(idle); if(user) idle=setTimeout(actions.logout, LOGOUT_MINUTES*60000); }
+function resetIdle(){ clearTimeout(idle); if(user && LOGOUT_MINUTES) idle=setTimeout(actions.logout, LOGOUT_MINUTES*60000); }
 ["click","keydown"].forEach(ev=>document.addEventListener(ev,resetIdle));
 render();
 if("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(()=>{});
