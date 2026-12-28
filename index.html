@@ -127,15 +127,15 @@ const isBolo = p => /\bbolo\b/i.test(p.group||"");
 const isTerminated = p => /terminat/i.test(p.group||"");
 const isDenied = p => p.deny || isBolo(p);
 
-/* Total check-in limit. It never resets. Change 4 to change the default. */
+/* Total check-in limit. Resets with Check out all. Change 4 to change the default. */
 const DEFAULT_LIMIT = 4;
 const limitOf = p => Number(p.limit) || DEFAULT_LIMIT;
-const used = p => db.log.filter(v=>v.pid===p.id).length;
+const used = p => db.log.filter(v=>v.pid===p.id && !v.cleared).length;
 
 /* ===== SCREENS ===== */
 function render(){
   if(!user) return loginScreen();
-  $("#app").innerHTML = `<header><h1>${APP_NAME} <small>v12</small></h1>
+  $("#app").innerHTML = `<header><h1>${APP_NAME} <small>v13</small></h1>
     <span>${esc(user.name)}, ${db.log.filter(v=>!v.out).length} on site</span>
     ${["gate","onsite","admin"].filter(v=>v!=="admin"||user.admin).map(v=>
       `<button data-act="view" data-id="${v}">${{gate:"Gate",onsite:"On site",admin:"Admin"}[v]}</button>`).join("")}
