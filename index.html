@@ -27,6 +27,8 @@ button:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid 
 form.box{background:var(--card);border:1px solid var(--line);padding:16px;display:grid;gap:8px;max-width:420px;margin:24px auto}
 dialog{border:1px solid var(--line);border-radius:6px;width:min(440px,94vw)}
 dialog form{display:grid;gap:8px}
+.row.term{background:#e4dcf0;border-left-color:#5b2a86}
+.tag{background:#5b2a86;color:#fff;padding:2px 8px;border-radius:3px;font-weight:700}
 </style>
 </head>
 <body>
@@ -120,10 +122,15 @@ const day = t => { const d=new Date(t); return d.getFullYear()+"-"+String(d.getM
 const time = t => t ? new Date(t).toLocaleString() : "";
 const openVisit = id => db.log.find(v => v.pid===id && !v.out);
 
+/* Group rules. Capital letters don't matter. */
+const isBolo = p => /\bbolo\b/i.test(p.group||"");
+const isTerminated = p => /terminat/i.test(p.group||"");
+const isDenied = p => p.deny || isBolo(p);
+
 /* ===== SCREENS ===== */
 function render(){
   if(!user) return loginScreen();
-  $("#app").innerHTML = `<header><h1>${APP_NAME} <small>v7</small></h1>
+  $("#app").innerHTML = `<header><h1>${APP_NAME} <small>v8</small></h1>
     <span>${esc(user.name)}, ${db.log.filter(v=>!v.out).length} on site</span>
     ${["gate","onsite","admin"].filter(v=>v!=="admin"||user.admin).map(v=>
       `<button data-act="view" data-id="${v}">${{gate:"Gate",onsite:"On site",admin:"Admin"}[v]}</button>`).join("")}
@@ -151,13 +158,13 @@ function list(){
   $("#list").innerHTML = found.slice(0,100).map(p=>{
     const v = openVisit(p.id);
     const today = db.log.filter(x=>x.pid===p.id && day(x.in)===day(Date.now())).length;
-    return `<div class="row ${p.deny?"deny":v?"in":""}"><div class="info">
-      <b>${esc(p.name)}</b> ${p.deny?"<b>DO NOT ADMIT</b>":""}
+    return `<div class="row ${isDenied(p)?"deny":""} ${isTerminated(p)?"term":""} ${v&&!isDenied(p)&&!isTerminated(p)?"in":""}"><div class="info">
+      <b>${esc(p.name)}</b> ${isTerminated(p)?'<span class="tag">TERMINATED</span>':""} ${isDenied(p)?"<b>DO NOT ADMIT</b>":""}
       <small>${esc([p.title,p.group,p.vehicle,p.plate].filter(Boolean).join(" | "))}</small>
       <small>${v?"In since "+time(v.in):"Not on site"}. Check-ins today: ${today}</small>
       ${p.notes?`<small>Note: ${esc(p.notes)}</small>`:""}</div>
       ${v?`<button class="stop" data-act="out" data-id="${p.id}">Check out</button>`
-         : p.deny?"" : `<button class="go" data-act="in" data-id="${p.id}">Check in</button>`}
+         : isDenied(p)?"" : `<button class="go" data-act="in" data-id="${p.id}">Check in</button>`}
       <button data-act="edit" data-id="${p.id}">Edit</button></div>`;
   }).join("") || "<p>No matches. Check the spelling or add the employee.</p>";
   if(found.length>100) $("#list").insertAdjacentHTML("beforeend","<p>Showing first 100. Type to narrow the list.</p>");
@@ -338,7 +345,7 @@ const actions={
   view:id=>{ view=id; render(); },
   logout:async()=>{ await queue; await sb.auth.signOut({scope:"local"}); user=null; db={officers:[],people:[],groups:[],log:[]}; saved=new Map(); $("#dlg").close(); render(); },
   in:id=>{ const p=db.people.find(x=>x.id===id);
-    if(openVisit(id)||p.deny) return;
+    if(openVisit(id)||isDenied(p)) return;
     db.log.push({id:uid(),pid:id,who:{...p},in:Date.now(),inBy:user.name}); save(); filter=""; render(); },
   out:id=>{ const v=openVisit(id); v.out=Date.now(); v.outBy=user.name; save(); render(); },
   edit:id=>editPerson(id),
