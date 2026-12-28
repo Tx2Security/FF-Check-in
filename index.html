@@ -88,6 +88,7 @@ async function load(){
 function refresh(){
   clearTimeout(redraw);
   redraw=setTimeout(()=>{ if(!user || $("#dlg").open) return;
+    if(view==="audit") return;
     if(view!=="admin" && $("#list")) list(); else render(); },300);
 }
 
@@ -129,10 +130,11 @@ function render(){
   if(!user) return loginScreen();
   $("#app").innerHTML = `<header><h1>${APP_NAME}</h1>
     <span>${esc(user.name)}, ${db.log.filter(v=>!v.out).length} ${T.onSiteCount}</span>
-    ${["gate","onsite","admin"].filter(v=>v!=="admin"||user.admin).map(v=>
-      `<button data-act="view" data-id="${v}">${{gate:T.gate,onsite:T.onSite,admin:T.admin}[v]}</button>`).join("")}
+    ${["gate","onsite","admin","audit"].filter(v=>!["admin","audit"].includes(v)||user.admin).map(v=>
+      `<button data-act="view" data-id="${v}">${{gate:T.gate,onsite:T.onSite,admin:T.admin,audit:T.audit||"Audit log"}[v]}</button>`).join("")}
     <button data-act="logout">${T.signOut}</button></header><main></main>`;
   if(view==="admin") return adminScreen();
+  if(view==="audit") return auditScreen();
   $("main").innerHTML = `<div class="bar">
     <input id="search" placeholder="${T.search}" value="${esc(filter)}">
     <select id="gf"><option value="">${T.allGroups}</option>${db.groups.map(g=>`<option ${g===groupFilter?"selected":""}>${esc(g)}</option>`).join("")}</select>
@@ -176,6 +178,7 @@ function loginScreen(){
     const res=await sb.auth.signInWithPassword({email:e.target.n.value.trim(),password:e.target.p.value});
     if(res.error) return alert(res.error.message);
     await enter(res.data.user.id);
+    if(user) note("Signed in");
   };
 }
 
@@ -197,7 +200,7 @@ function adminScreen(){
   $("#res").onchange = e => e.target.files[0]?.text().then(t=>{
     try{ const d=JSON.parse(t); if(!d.people||!d.log||!d.groups) throw 0;
       if(confirm("Replace ALL shared records with this backup, on every device?")){
-        d.log.forEach(v=>v.id=v.id||uid()); db={...db,people:d.people,log:d.log,groups:d.groups}; save(); render(); }
+        d.log.forEach(v=>v.id=v.id||uid()); db={...db,people:d.people,log:d.log,groups:d.groups}; save(); note("Restored a backup"); render(); }
     }catch(x){ alert("That is not a valid backup file."); }
   });
 }
@@ -206,6 +209,47 @@ function adminScreen(){
 function history(id){
   const list=db.log.filter(v=>v.pid===id && !v.cleared).sort((a,b)=>b.in-a.in);
   return `<div><b>${T.checkIns}</b>${list.map(v=>`<div>${esc(time(v.in))}, ${T.checkedInBy} ${esc(v.inBy)}</div>`).join("")||`<div>${T.noHistory}</div>`}</div>`;
+}
+
+/* ===== AUDIT LOG (supervisors only) ===== */
+const note = what => { sb.rpc("log_event",{what}).then(()=>{},()=>{}); };
+function describe(a){
+  if(!a.kind) return a.action;
+  const o=a.old||{}, n=a.new||{}, d=a.new||a.old;
+  const verb={insert:"Added",update:"Changed",delete:"Deleted"}[a.action];
+  if(a.kind==="groups") return `${verb} group ${d.name}`;
+  if(a.kind==="log"){
+    const who=d.who?.name||"unknown";
+    if(a.action==="insert") return `Checked in ${who}`;
+    if(n.out && !o.out) return `Checked out ${who}`;
+    return `${verb} a visit for ${who}`;
+  }
+  if(a.action!=="update") return `${verb} employee ${d.name}`;
+  const label={deny:"Do not admit",limit:"Check-in limit"};
+  FIELDS.forEach(f=>label[f.key]=f.label);
+  const changes=Object.keys(label).filter(k=>String(o[k]??"")!==String(n[k]??""))
+    .map(k=>`${label[k]}: "${o[k]??""}" to "${n[k]??""}"`);
+  return `Changed ${o.name}. ${changes.join("; ")}`;
+}
+async function auditScreen(from=0){
+  if(!user.admin) return;
+  const res=await sb.from("audit").select("*").order("id",{ascending:false}).range(from,from+99);
+  if(view!=="audit") return;
+  if(res.error) return alert("Could not load the audit log: "+res.error.message);
+  if(!from) $("main").innerHTML=`<div class="bar"><button data-act="auditExport">Export audit log (CSV)</button></div><div id="audit"></div><button id="more">Load older</button>`;
+  $("#audit").insertAdjacentHTML("beforeend",res.data.map(a=>`<div class="row"><div class="info">${esc(describe(a))}<small>${esc(a.actor)}, ${new Date(a.at).toLocaleString()}</small></div></div>`).join("")||"<p>No more entries.</p>");
+  $("#more").hidden=res.data.length<100;
+  $("#more").onclick=()=>auditScreen(from+100);
+}
+async function auditExport(){
+  let all=[];
+  for(let from=0;;from+=1000){
+    const res=await sb.from("audit").select("*").order("id").range(from,from+999);
+    if(res.error) return alert("Not exported: "+res.error.message);
+    all=all.concat(res.data); if(res.data.length<1000) break;
+  }
+  csv(`audit-${day(Date.now())}.csv`,[["When","Who","What"],...all.map(a=>[new Date(a.at).toLocaleString(),a.actor,describe(a)])]);
+  note("Exported the audit log");
 }
 
 /* ===== PROFILE ===== */
@@ -289,7 +333,7 @@ function importCSV(text){
     if(old){ Object.assign(old,data); updated++; } else { db.people.push({id:uid(),...data}); added++; }
     addGroup(data.group);
   });
-  save(); view="gate"; filter=""; groupFilter=""; render(); alert(`Added ${added}, updated ${updated}. Rows with vehicle info: ${rows.filter(r=>r[col(FIELDS.find(f=>f.key==="vehicle")?.aliases||[])]?.trim()).length}.`);
+  save(); note(`Imported a CSV: ${added} added, ${updated} matched`); view="gate"; filter=""; groupFilter=""; render(); alert(`Added ${added}, updated ${updated}. Rows with vehicle info: ${rows.filter(r=>r[col(FIELDS.find(f=>f.key==="vehicle")?.aliases||[])]?.trim()).length}.`);
 }
 function download(name,text,type){
   const a=document.createElement("a");
@@ -306,6 +350,7 @@ function dailyExport(){
   // Includes anyone on site at any point that day, including overnight stays.
   const visits=db.log.filter(v=>day(v.in)<=d && day(v.out||Date.now())>=d);
   if(!visits.length) return alert("No one was on site on "+d+".");
+  note("Exported on-site report for "+d);
   csv(`onsite-${d}.csv`,[[...FIELDS.map(f=>f.label),"Time in","Checked in by","Time out","Checked out by"],
     ...visits.map(v=>[...FIELDS.map(f=>v.who[f.key]),time(v.in),v.inBy,time(v.out),v.outBy])]);
 }
@@ -355,12 +400,13 @@ async function checkOutAll(){
     const now=Date.now();
     db.log.filter(v=>!v.out).forEach(v=>{ v.out=now; v.outBy=user.name; });
     db.log.forEach(v=>v.cleared=true);   // empties profile histories; exports keep every visit
-    d.close(); save(); render();
+    d.close(); save(); note("Used Check out all"); render();
   };
   d.showModal();
 }
 
 const actions={
+  auditExport,
   allOut:checkOutAll,
   addOfficer:addOfficerForm,
   pw:async id=>{ const p=prompt("New password (8 or more characters)"); if(!p) return;
@@ -368,7 +414,7 @@ const actions={
   delOfficer:async id=>{ if(confirm("Remove this officer's account?") && await officerCall({action:"remove",id})) render(); },
   profile:id=>profile(id),
   view:id=>{ view=id; render(); },
-  logout:async()=>{ await queue; await sb.auth.signOut({scope:"local"}); user=null; db={officers:[],people:[],groups:[],log:[]}; saved=new Map(); $("#dlg").close(); render(); },
+  logout:async()=>{ await queue; await sb.rpc("log_event",{what:"Signed out"}); await sb.auth.signOut({scope:"local"}); user=null; db={officers:[],people:[],groups:[],log:[]}; saved=new Map(); $("#dlg").close(); render(); },
   in:id=>{ const p=db.people.find(x=>x.id===id);
     $("#dlg").close();
     if(openVisit(id)||isDenied(p)) return;
@@ -380,8 +426,8 @@ const actions={
   addGroup:()=>{ addGroup(prompt("Group name")?.trim()); save(); render(); },
   delGroup:i=>{ if(!confirm("Delete this group? Employees are kept.")) return;
     const [g]=db.groups.splice(i,1); db.people.forEach(p=>{ if(p.group===g) p.group=""; }); save(); render(); },
-  exportPeople:()=>csv("employees.csv",[[...FIELDS.map(f=>f.label),"Check-in limit"],...db.people.map(p=>[...FIELDS.map(f=>p[f.key]),limitOf(p)])]),
-  backup:()=>download(`backup-${day(Date.now())}.json`,JSON.stringify(db),"application/json")
+  exportPeople:()=>note("Exported employee names")??csv("employees.csv",[[...FIELDS.map(f=>f.label),"Check-in limit"],...db.people.map(p=>[...FIELDS.map(f=>p[f.key]),limitOf(p)])]),
+  backup:()=>note("Downloaded a backup")??download(`backup-${day(Date.now())}.json`,JSON.stringify(db),"application/json")
 };
 document.addEventListener("click",e=>{
   const b=e.target.closest("[data-act]");
