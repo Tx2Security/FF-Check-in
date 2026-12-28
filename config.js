@@ -28,7 +28,7 @@ const CONFIG = {
   fields: [
     {key:"name",    label:"Name",          aliases:["name","full name","guest name"]},
     {key:"title",   label:"Job title",     aliases:["job title","title","position"]},
-    {key:"vehicle", label:"Vehicle",       aliases:["vehicle","car","vehicle description"]},
+    {key:"vehicle", label:"Vehicle",       aliases:["vehicle","car","vehicle description", "Vehicles"]},
     {key:"plate",   label:"License plate", aliases:["license plate","plate","tag"]},
     {key:"group",   label:"Group",         aliases:["group","groups","category","tags"]},
     {key:"notes",   label:"Notes",         aliases:["notes","note","comments"]}
