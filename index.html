@@ -1,0 +1,265 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Gate Check-In</title>
+<link rel="manifest" href="manifest.json">
+<meta name="theme-color" content="#17324d">
+<link rel="apple-touch-icon" href="icon-192.png">
+<style>
+/* ===== COLORS: change these to restyle ===== */
+:root{--bg:#e9ecef;--card:#fff;--ink:#17202a;--mute:#5c6773;--line:#c9d0d8;--bar:#17324d;--go:#146c43;--stop:#a52a2a;--warn:#f2b705}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.45 "Segoe UI",Roboto,Arial,sans-serif}
+header{background:var(--bar);color:#fff;padding:12px 16px;display:flex;gap:12px;flex-wrap:wrap;align-items:center;border-bottom:6px solid var(--warn)}
+header h1{font-size:20px;margin:0 auto 0 0}
+main{max-width:1000px;margin:auto;padding:16px}
+button,input,select{font:inherit;padding:9px 12px;border:1px solid var(--line);border-radius:4px;background:#fff;color:var(--ink)}
+button{cursor:pointer;font-weight:600}
+button:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid var(--warn)}
+.go{background:var(--go);color:#fff}.stop{background:var(--stop);color:#fff}
+.bar{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px}
+#search{flex:1;min-width:220px;font-size:20px}
+.row{background:var(--card);border:1px solid var(--line);border-left:8px solid var(--line);padding:10px 12px;margin-bottom:6px;display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.row.in{border-left-color:var(--go)}.row.deny{border-left-color:var(--stop);background:#fdeeee}
+.info{flex:1;min-width:200px}.info small{display:block;color:var(--mute)}
+form.box{background:var(--card);border:1px solid var(--line);padding:16px;display:grid;gap:8px;max-width:420px;margin:24px auto}
+dialog{border:1px solid var(--line);border-radius:6px;width:min(440px,94vw)}
+dialog form{display:grid;gap:8px}
+</style>
+</head>
+<body>
+<div id="app"></div>
+<dialog id="dlg"></dialog>
+
+<script>
+/* ===== SETTINGS: easy things to change ===== */
+const APP_NAME = "Gate Check-In";
+const LOGOUT_MINUTES = 15;           // auto sign-out when idle
+// Add an employee field here and it appears in the form, search, import and export.
+const FIELDS = [
+  {key:"name",    label:"Name",          aliases:["name","full name","guest name"]},
+  {key:"title",   label:"Job title",     aliases:["job title","title","position"]},
+  {key:"vehicle", label:"Vehicle",       aliases:["vehicle","car","vehicle description"]},
+  {key:"plate",   label:"License plate", aliases:["license plate","plate","tag"]},
+  {key:"group",   label:"Group",         aliases:["group","groups","category","tags"]},
+  {key:"notes",   label:"Notes",         aliases:["notes","note","comments"]}
+];
+
+/* ===== DATA ===== */
+const KEY = "gateCheckinData";
+let db = {officers:[], people:[], groups:[], log:[]};
+let user = null, view = "gate", filter = "", groupFilter = "", idle;
+try { db = JSON.parse(localStorage.getItem(KEY)) || db; }
+catch(e) { alert("Saved data could not be read. Do not enter anything; restore a backup."); }
+
+function save(){
+  try { localStorage.setItem(KEY, JSON.stringify(db)); }
+  catch(e) { alert("NOT SAVED. This browser is blocking or out of storage. Download a backup now."); }
+}
+const $ = s => document.querySelector(s);
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => "&#"+c.charCodeAt(0)+";");
+const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2,7);
+const day = t => { const d=new Date(t); return d.getFullYear()+"-"+String(d.getMonth()+1).padStart(2,"0")+"-"+String(d.getDate()).padStart(2,"0"); };
+const time = t => t ? new Date(t).toLocaleString() : "";
+const openVisit = id => db.log.find(v => v.pid===id && !v.out);
+// Basic PIN scrambling. Keeps PINs from being readable, but is NOT strong security.
+const hash = s => { let h=5381; for(const c of s) h=(h*33 ^ c.charCodeAt(0))>>>0; return String(h); };
+
+/* ===== SCREENS ===== */
+function render(){
+  if(!user) return loginScreen();
+  $("#app").innerHTML = `<header><h1>${APP_NAME}</h1>
+    <span>${esc(user.name)}, ${db.log.filter(v=>!v.out).length} on site</span>
+    ${["gate","onsite","admin"].filter(v=>v!=="admin"||user.admin).map(v=>
+      `<button data-act="view" data-id="${v}">${{gate:"Gate",onsite:"On site",admin:"Admin"}[v]}</button>`).join("")}
+    <button data-act="logout">Sign out</button></header><main></main>`;
+  if(view==="admin") return adminScreen();
+  $("main").innerHTML = `<div class="bar">
+    <input id="search" placeholder="Search name, plate, vehicle, title" value="${esc(filter)}">
+    <select id="gf"><option value="">All groups</option>${db.groups.map(g=>`<option ${g===groupFilter?"selected":""}>${esc(g)}</option>`).join("")}</select>
+    <button data-act="edit">Add employee</button>
+    <button data-act="daily">Export a day</button></div><div id="list"></div>`;
+  $("#search").oninput = e => { filter=e.target.value; list(); };
+  $("#gf").onchange = e => { groupFilter=e.target.value; list(); };
+  list();
+  $("#search").focus();
+}
+
+function list(){
+  const q = filter.toLowerCase().trim();
+  const found = db.people.filter(p =>
+      (view!=="onsite" || openVisit(p.id)) &&
+      (!groupFilter || p.group===groupFilter) &&
+      FIELDS.map(f=>p[f.key]||"").join(" ").toLowerCase().includes(q))
+    .sort((a,b)=>a.name.localeCompare(b.name));
+  $("#list").innerHTML = found.slice(0,100).map(p=>{
+    const v = openVisit(p.id);
+    const today = db.log.filter(x=>x.pid===p.id && day(x.in)===day(Date.now())).length;
+    return `<div class="row ${p.deny?"deny":v?"in":""}"><div class="info">
+      <b>${esc(p.name)}</b> ${p.deny?"<b>DO NOT ADMIT</b>":""}
+      <small>${esc([p.title,p.group,p.vehicle,p.plate].filter(Boolean).join(" | "))}</small>
+      <small>${v?"In since "+time(v.in):"Not on site"}. Check-ins today: ${today}</small>
+      ${p.notes?`<small>Note: ${esc(p.notes)}</small>`:""}</div>
+      ${v?`<button class="stop" data-act="out" data-id="${p.id}">Check out</button>`
+         : p.deny?"" : `<button class="go" data-act="in" data-id="${p.id}">Check in</button>`}
+      <button data-act="edit" data-id="${p.id}">Edit</button></div>`;
+  }).join("") || "<p>No matches. Check the spelling or add the employee.</p>";
+  if(found.length>100) $("#list").insertAdjacentHTML("beforeend","<p>Showing first 100. Type to narrow the list.</p>");
+}
+
+function loginScreen(){
+  const first = !db.officers.length;
+  $("#app").innerHTML = `<header><h1>${APP_NAME}</h1></header>
+    <form class="box"><b>${first?"Create the supervisor account":"Officer sign in"}</b>
+    <input name="n" placeholder="Officer name or badge" required>
+    <input name="p" type="password" placeholder="PIN (4 or more characters)" minlength="4" required>
+    <button class="go">${first?"Create account":"Sign in"}</button></form>`;
+  $("form").onsubmit = e => {
+    e.preventDefault();
+    const n=e.target.n.value.trim(), p=hash(e.target.p.value);
+    if(first){ user={id:uid(),name:n,pin:p,admin:true}; db.officers.push(user); save(); }
+    else user = db.officers.find(o=>o.name.toLowerCase()===n.toLowerCase() && o.pin===p);
+    if(!user) return alert("Name or PIN is wrong.");
+    view="gate"; filter=""; resetIdle(); render();
+  };
+}
+
+function adminScreen(){
+  $("main").innerHTML = `<h2>Officers</h2>
+    ${db.officers.map(o=>`<div class="row"><div class="info">${esc(o.name)} ${o.admin?"(supervisor)":""}</div>
+      <button data-act="pin" data-id="${o.id}">Reset PIN</button>
+      ${o.id!==user.id?`<button data-act="delOfficer" data-id="${o.id}">Remove</button>`:""}</div>`).join("")}
+    <button data-act="addOfficer">Add officer</button>
+    <h2>Groups</h2>
+    ${db.groups.map((g,i)=>`<div class="row"><div class="info">${esc(g)}</div><button data-act="delGroup" data-id="${i}">Delete</button></div>`).join("")}
+    <button data-act="addGroup">Add group</button>
+    <h2>Data</h2><div class="bar">
+    <label>Import names (CSV) <input type="file" id="imp" accept=".csv"></label>
+    <button data-act="exportPeople">Export names (CSV)</button>
+    <button data-act="backup">Download backup</button>
+    <label>Restore backup <input type="file" id="res" accept=".json"></label></div>`;
+  $("#imp").onchange = e => e.target.files[0]?.text().then(importCSV);
+  $("#res").onchange = e => e.target.files[0]?.text().then(t=>{
+    try{ const d=JSON.parse(t); if(!d.officers?.length||!d.people||!d.log||!d.groups) throw 0;
+      if(confirm("Replace ALL current data with this backup?")){ db=d; save(); user=null; render(); }
+    }catch(x){ alert("That is not a valid backup file."); }
+  });
+}
+
+/* ===== ADD / EDIT EMPLOYEE ===== */
+function editPerson(id){
+  const p = db.people.find(x=>x.id===id) || {};
+  $("#dlg").innerHTML = `<form method="dialog"><b>${id?"Edit":"Add"} employee</b>
+    ${FIELDS.map(f=>`<label>${f.label}<br><input name="${f.key}" style="width:100%" value="${esc(p[f.key])}" ${f.key==="name"?"required":""} ${f.key==="group"?'list="groups"':""}></label>`).join("")}
+    <datalist id="groups">${db.groups.map(g=>`<option value="${esc(g)}">`).join("")}</datalist>
+    <label><input type="checkbox" name="deny" ${p.deny?"checked":""}> Do not admit</label>
+    <button class="go" value="save">Save employee</button>
+    <button value="cancel" formnovalidate>Cancel</button>
+    ${id&&user.admin?'<button class="stop" value="delete" formnovalidate>Delete employee</button>':""}</form>`;
+  const d=$("#dlg"), f=d.querySelector("form");
+  d.returnValue="";
+  d.onclose = () => {
+    if(d.returnValue==="save"){
+      FIELDS.forEach(x=>p[x.key]=f.elements[x.key].value.trim());
+      p.deny=f.elements.deny.checked;
+      addGroup(p.group);
+      if(!id){ p.id=uid(); db.people.push(p); }
+    } else if(d.returnValue==="delete" && confirm("Delete "+p.name+"? Past visits stay in reports.")){
+      const v=openVisit(id); if(v){ v.out=Date.now(); v.outBy=user.name; }
+      db.people=db.people.filter(x=>x.id!==id);
+    } else return;
+    save(); render();
+  };
+  d.showModal();
+}
+function addGroup(g){ if(g && !db.groups.includes(g)) db.groups.push(g); }
+
+/* ===== IMPORT / EXPORT ===== */
+function parseCSV(t){
+  const rows=[[""]]; let q=false;
+  for(let i=0;i<t.length;i++){
+    const c=t[i], r=rows[rows.length-1];
+    if(q){ if(c!=='"') r[r.length-1]+=c; else if(t[i+1]==='"'){ r[r.length-1]+='"'; i++; } else q=false; }
+    else if(c==='"') q=true;
+    else if(c===",") r.push("");
+    else if(c==="\n") rows.push([""]);
+    else if(c!=="\r") r[r.length-1]+=c;
+  }
+  return rows.filter(r=>r.join("").trim());
+}
+function importCSV(text){
+  const [head,...rows]=parseCSV(text.replace(/^\uFEFF/,""));
+  if(!head) return alert("The file is empty.");
+  const h=head.map(x=>x.trim().toLowerCase());
+  const col=names=>h.findIndex(x=>names.includes(x));
+  const first=col(["first name","firstname"]), last=col(["last name","lastname"]);
+  if(col(FIELDS[0].aliases)<0 && first<0 && last<0) return alert("No name column found. Columns in file: "+head.join(", "));
+  let added=0, updated=0;
+  rows.forEach(r=>{
+    const data={};
+    FIELDS.forEach(f=>{ const i=col(f.aliases); if(i>=0 && r[i]?.trim()) data[f.key]=r[i].trim(); });
+    data.name = data.name || [r[first],r[last]].filter(Boolean).join(" ").trim();
+    if(!data.name) return;
+    // Matches on name (and plate if the file has one) so re-importing does not duplicate.
+    const old=db.people.find(p=>p.name.toLowerCase()===data.name.toLowerCase() && (!data.plate||!p.plate||p.plate===data.plate));
+    if(old){ Object.assign(old,data); updated++; } else { db.people.push({id:uid(),...data}); added++; }
+    addGroup(data.group);
+  });
+  save(); view="gate"; filter=""; groupFilter=""; render(); alert(`Added ${added}, updated ${updated}.`);
+}
+function download(name,text,type){
+  const a=document.createElement("a");
+  a.href=URL.createObjectURL(new Blob([text],{type})); a.download=name; a.click();
+}
+function csv(name,rows){
+  // The leading ' stops spreadsheet programs from running text as a formula.
+  const cell=v=>{ let s=String(v??""); if(/^[=+\-@]/.test(s)) s="'"+s; return '"'+s.replace(/"/g,'""')+'"'; };
+  download(name,"\uFEFF"+rows.map(r=>r.map(cell).join(",")).join("\r\n"),"text/csv");
+}
+function dailyExport(){
+  const d=prompt("Date to export (YYYY-MM-DD)",day(Date.now()));
+  if(!d) return;
+  // Includes anyone on site at any point that day, including overnight stays.
+  const visits=db.log.filter(v=>day(v.in)<=d && day(v.out||Date.now())>=d);
+  if(!visits.length) return alert("No one was on site on "+d+".");
+  csv(`onsite-${d}.csv`,[[...FIELDS.map(f=>f.label),"Time in","Checked in by","Time out","Checked out by"],
+    ...visits.map(v=>[...FIELDS.map(f=>v.who[f.key]),time(v.in),v.inBy,time(v.out),v.outBy])]);
+}
+
+/* ===== BUTTON ACTIONS ===== */
+const actions={
+  view:id=>{ view=id; render(); },
+  logout:()=>{ user=null; $("#dlg").close(); render(); },
+  in:id=>{ const p=db.people.find(x=>x.id===id);
+    if(openVisit(id)||p.deny) return;
+    db.log.push({pid:id,who:{...p},in:Date.now(),inBy:user.name}); save(); filter=""; render(); },
+  out:id=>{ const v=openVisit(id); v.out=Date.now(); v.outBy=user.name; save(); render(); },
+  edit:id=>editPerson(id),
+  daily:dailyExport,
+  addOfficer:()=>{
+    const n=prompt("Officer name or badge")?.trim(); if(!n) return;
+    if(db.officers.some(o=>o.name.toLowerCase()===n.toLowerCase())) return alert("That officer already exists.");
+    const p=prompt("Temporary PIN (4 or more characters)"); if(!p||p.length<4) return alert("Officer not added. PIN is too short.");
+    db.officers.push({id:uid(),name:n,pin:hash(p),admin:confirm("Make this officer a supervisor?")}); save(); render(); },
+  pin:id=>{ const p=prompt("New PIN (4 or more characters)"); if(!p||p.length<4) return;
+    db.officers.find(o=>o.id===id).pin=hash(p); save(); alert("PIN changed."); },
+  delOfficer:id=>{ if(confirm("Remove this officer?")){ db.officers=db.officers.filter(o=>o.id!==id); save(); render(); } },
+  addGroup:()=>{ addGroup(prompt("Group name")?.trim()); save(); render(); },
+  delGroup:i=>{ if(!confirm("Delete this group? Employees are kept.")) return;
+    const [g]=db.groups.splice(i,1); db.people.forEach(p=>{ if(p.group===g) p.group=""; }); save(); render(); },
+  exportPeople:()=>csv("employees.csv",[FIELDS.map(f=>f.label),...db.people.map(p=>FIELDS.map(f=>p[f.key]))]),
+  backup:()=>download(`backup-${day(Date.now())}.json`,JSON.stringify(db),"application/json")
+};
+document.addEventListener("click",e=>{
+  const b=e.target.closest("[data-act]");
+  if(b && user) actions[b.dataset.act](b.dataset.id);
+});
+function resetIdle(){ clearTimeout(idle); if(user) idle=setTimeout(actions.logout, LOGOUT_MINUTES*60000); }
+["click","keydown"].forEach(ev=>document.addEventListener(ev,resetIdle));
+render();
+if("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(()=>{});
+</script>
+</body>
+</html>
