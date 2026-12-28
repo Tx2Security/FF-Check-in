@@ -135,7 +135,7 @@ const used = p => db.log.filter(v=>v.pid===p.id).length;
 /* ===== SCREENS ===== */
 function render(){
   if(!user) return loginScreen();
-  $("#app").innerHTML = `<header><h1>${APP_NAME} <small>v11</small></h1>
+  $("#app").innerHTML = `<header><h1>${APP_NAME} <small>v12</small></h1>
     <span>${esc(user.name)}, ${db.log.filter(v=>!v.out).length} on site</span>
     ${["gate","onsite","admin"].filter(v=>v!=="admin"||user.admin).map(v=>
       `<button data-act="view" data-id="${v}">${{gate:"Gate",onsite:"On site",admin:"Admin"}[v]}</button>`).join("")}
@@ -166,7 +166,7 @@ function list(){
     return `<div class="row ${isDenied(p)?"deny":""} ${isTerminated(p)?"term":""} ${v&&!isDenied(p)&&!isTerminated(p)?"in":""}"><div class="info">
       <b>${esc(p.name)}</b> ${isTerminated(p)?'<span class="tag">TERMINATED</span>':""} ${isDenied(p)?"<b>DO NOT ADMIT</b>":""}
       <small>${esc([p.title,p.group,p.vehicle,p.plate].filter(Boolean).join(" | "))}</small>
-      <small>${v?"In since "+time(v.in):"Not on site"}. <b>Check-ins used: ${count} of ${limit}</b></small>
+      <small>${v?"In since "+time(v.in)+", checked in by "+esc(v.inBy):"Not on site"}. <b>Check-ins used: ${count} of ${limit}</b></small>
       ${p.notes?`<small>Note: ${esc(p.notes)}</small>`:""}</div>
       ${v?`<button class="stop" data-act="out" data-id="${p.id}">Check out</button>`
          : isDenied(p)?"" : count>=limit?"<b>Limit reached</b>" : `<button class="go" data-act="in" data-id="${p.id}">Check in</button>`}
