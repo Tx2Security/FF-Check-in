@@ -1,2 +1,2 @@
-{"name":"Gate Check-In","short_name":"Gate","start_url":"./","display":"standalone","background_color":"#e9ecef","theme_color":"#17324d",
+{"name":"Firefly Check-In - Tx2 GateKeeper","short_name":"GateKeeper","start_url":"./","display":"standalone","background_color":"#e9ecef","theme_color":"#17324d",
 "icons":[{"src":"icon-192.png","sizes":"192x192","type":"image/png"},{"src":"icon-512.png","sizes":"512x512","type":"image/png"}]}
