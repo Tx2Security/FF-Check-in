@@ -125,7 +125,7 @@ const used = p => db.log.filter(v=>v.pid===p.id && !v.cleared).length;
 /* ===== SCREENS ===== */
 function render(){
   if(!user) return loginScreen();
-  $("#app").innerHTML = `<header><h1>${APP_NAME} <small>v14</small></h1>
+  $("#app").innerHTML = `<header><h1>${APP_NAME}</h1>
     <span>${esc(user.name)}, ${db.log.filter(v=>!v.out).length} ${T.onSiteCount}</span>
     ${["gate","onsite","admin"].filter(v=>v!=="admin"||user.admin).map(v=>
       `<button data-act="view" data-id="${v}">${{gate:T.gate,onsite:T.onSite,admin:T.admin}[v]}</button>`).join("")}
