@@ -18,7 +18,7 @@ button{cursor:pointer;font-weight:600}
 button:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid var(--warn)}
 .go{background:var(--go);color:#fff}.stop{background:var(--stop);color:#fff}
 .bar{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px}
-#search{flex:1;min-width:220px;font-size:20px}
+#search{position:sticky;top:env(safe-area-inset-top,0px);z-index:5;display:block;width:100%;margin-bottom:8px;font-size:20px;box-shadow:0 0 0 8px var(--bg)}
 .row{background:var(--card);border:1px solid var(--line);border-left:8px solid var(--line);padding:10px 12px;margin-bottom:6px;display:flex;gap:8px;flex-wrap:wrap;align-items:center}
 .row.in{border-left-color:var(--go)}.row.deny{border-left-color:var(--stop);background:var(--denyRow)}
 .info{flex:1;min-width:200px}.info small{display:block;color:var(--mute)}
@@ -137,8 +137,8 @@ function render(){
     <button data-act="logout">${T.signOut}</button></header><main></main>`;
   if(view==="admin") return adminScreen();
   if(view==="audit") return auditScreen();
-  $("main").innerHTML = `<div class="bar">
-    <input id="search" placeholder="${T.search}" value="${esc(filter)}">
+  $("main").innerHTML = `<input id="search" placeholder="${T.search}" value="${esc(filter)}">
+    <div class="bar">
     <select id="gf"><option value="">${T.allGroups}</option>${db.groups.map(g=>`<option ${g===groupFilter?"selected":""}>${esc(g)}</option>`).join("")}</select>
     <button data-act="edit">${T.addEmployee}</button>
     <button data-act="daily">${T.exportDay}</button>
@@ -146,15 +146,14 @@ function render(){
   $("#search").oninput = e => { filter=e.target.value; list(); };
   $("#gf").onchange = e => { groupFilter=e.target.value; list(); };
   list();
-  $("#search").focus();
 }
 
 function list(){
-  const q = filter.toLowerCase().trim();
+  const words = filter.toLowerCase().split(/[\s,]+/).filter(Boolean);
   const found = db.people.filter(p =>
       (view!=="onsite" || openVisit(p.id)) &&
       (!groupFilter || p.group===groupFilter) &&
-      FIELDS.map(f=>p[f.key]||"").join(" ").toLowerCase().includes(q))
+      words.every(w=>FIELDS.map(f=>p[f.key]||"").join(" ").toLowerCase().includes(w)))
     .sort((a,b)=>a.name.localeCompare(b.name));
   $("#list").innerHTML = found.slice(0,100).map(p=>{
     const v = openVisit(p.id);
