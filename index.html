@@ -346,11 +346,19 @@ function csv(name,rows){
   const cell=v=>{ let s=String(v??""); if(/^[=+\-@]/.test(s)) s="'"+s; return '"'+s.replace(/"/g,'""')+'"'; };
   download(name,"\uFEFF"+rows.map(r=>r.map(cell).join(",")).join("\r\n"),"text/csv");
 }
+// Sort key: last name, then first names. Jr, Sr, II, III and IV are not treated as last names.
+function lastFirst(name){
+  const w=String(name||"").trim().split(/\s+/);
+  const suffix=w.length>2 && /^(jr|sr|ii|iii|iv)\.?$/i.test(w[w.length-1]) ? w.pop() : "";
+  const last=w.pop();
+  return [last,...w,suffix].join(" ");
+}
 function dailyExport(){
   const d=prompt("Date to export (YYYY-MM-DD)",day(Date.now()));
   if(!d) return;
   // Includes anyone on site at any point that day, including overnight stays.
   const visits=db.log.filter(v=>day(v.in)<=d && day(v.out||Date.now())>=d);
+  visits.sort((a,b)=>lastFirst(a.who.name).localeCompare(lastFirst(b.who.name),undefined,{sensitivity:"base"}) || a.in-b.in);
   if(!visits.length) return alert("No one was on site on "+d+".");
   note("Exported on-site report for "+d);
   csv(`onsite-${d}.csv`,[[...FIELDS.map(f=>f.label),"Time in","Checked in by","Time out","Checked out by"],
