@@ -1,4 +1,5 @@
 <!DOCTYPE html>
+<!-- BUILD: UNDO-1229 -->
 <html lang="en">
 <head>
 <meta charset="utf-8">
@@ -28,12 +29,13 @@ dialog form{display:grid;gap:8px}
 .row.term{background:var(--termRow);border-left-color:var(--term)}
 .tag{background:var(--term);color:#fff;padding:2px 8px;border-radius:3px;font-weight:700}
 .name{border:0;background:none;padding:4px 0;text-decoration:underline;font-size:18px}
+#banner{position:fixed;left:0;right:0;top:0;z-index:20;pointer-events:none;color:#fff;text-align:center;font-weight:700;font-size:30px;padding:calc(20px + env(safe-area-inset-top,0px)) 16px 20px}
 </style>
 </head>
 <body>
 <div id="app"></div>
 <dialog id="dlg"></dialog>
-
+ 
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
 <script src="config.js"></script>
 <script>
@@ -44,12 +46,12 @@ document.title = APP_NAME;
 FIELDS.find(f=>f.key==="vehicle")?.aliases.push("vehicles");   // Guestlist heading
 for(const [k,v] of Object.entries(CONFIG.colors)) document.documentElement.style.setProperty("--"+k,v);
 document.querySelector('meta[name="theme-color"]').content = CONFIG.colors.bar;
-
+ 
 /* ===== DATA (shared by all devices) ===== */
 let db = {officers:[], people:[], groups:[], log:[]};
 let user = null, view = "gate", filter = "", groupFilter = "", idle;
 let sb, saved = new Map(), queue = Promise.resolve(), redraw;
-
+ 
 // Every record is stored as one row: kind + id + data.
 function rows(){
   return new Map([
@@ -59,7 +61,7 @@ function rows(){
   ].map(([kind,id,data])=>[kind+"|"+id,{kind,id,data:JSON.parse(JSON.stringify(data))}]));
 }
 const same = (a,b) => a && JSON.stringify(a.data,Object.keys(a.data).sort())===JSON.stringify(b.data,Object.keys(b.data).sort());
-
+ 
 // Sends only what changed on this device.
 function save(){
   const now=rows(), changed=[...now].filter(([k,r])=>!same(saved.get(k),r)).map(x=>x[1]);
@@ -71,7 +73,7 @@ function save(){
   }).catch(async e=>{ alert("NOT SAVED: "+e.message+"\nCheck the connection, then try again."); await load(); });
 }
 function check(res){ if(res.error) throw res.error; return res.data; }
-
+ 
 async function load(){
   try{
     let all=[];
@@ -91,7 +93,7 @@ function refresh(){
     if(view==="audit") return;
     if(view!=="admin" && $("#list")) list(); else render(); },300);
 }
-
+ 
 async function start(){
   if(!window.supabase || SUPABASE_URL.startsWith("PASTE")){ $("#app").innerHTML="<p>Not connected. Check the internet and the Supabase values in index.html.</p>"; return; }
   sb=supabase.createClient(SUPABASE_URL,SUPABASE_KEY);   // stays signed in until Sign out
@@ -115,18 +117,18 @@ const time = t => t ? new Date(t).toLocaleString() : "";
 // A person can have several open check-ins. This returns the latest one.
 const openVisit = id => db.log.filter(v=>v.pid===id && !v.out).sort((a,b)=>b.in-a.in)[0];
 const closeVisits = id => db.log.filter(v=>v.pid===id && !v.out).forEach(v=>{ v.out=Date.now(); v.outBy=user.name; });
-
+ 
 /* Group rules. Capital letters don't matter. */
 const hasWord = (p,words) => words.some(w=>(p.group||"").toLowerCase().includes(w.toLowerCase()));
 const isBolo = p => hasWord(p,CONFIG.bannedGroups);
 const isTerminated = p => hasWord(p,CONFIG.terminatedGroups);
 const isDenied = p => p.deny || isBolo(p);
-
+ 
 /* Total check-in limit. Resets with Check out all. */
 const DEFAULT_LIMIT = CONFIG.defaultLimit;
 const limitOf = p => Number(p.limit) || DEFAULT_LIMIT;
-const used = p => db.log.filter(v=>v.pid===p.id && !v.cleared).length;
-
+const used = p => db.log.filter(v=>v.pid===p.id && !v.cleared && !v.void).length;
+ 
 /* ===== SCREENS ===== */
 function render(){
   if(!user) return loginScreen();
@@ -142,12 +144,12 @@ function render(){
     <select id="gf"><option value="">${T.allGroups}</option>${db.groups.map(g=>`<option ${g===groupFilter?"selected":""}>${esc(g)}</option>`).join("")}</select>
     <button data-act="edit">${T.addEmployee}</button>
     <button data-act="daily">${T.exportDay}</button>
-    <button class="stop" data-act="allOut">${T.checkOutAll}</button></div><div id="list"></div>`;
+    <button class="stop" data-act="allOut">${T.checkOutAll}</button></div><div id="totals"></div><div id="list"></div>`;
   $("#search").oninput = e => { filter=e.target.value; list(); };
   $("#gf").onchange = e => { groupFilter=e.target.value; list(); };
   list();
 }
-
+ 
 function list(){
   const words = filter.toLowerCase().split(/[\s,]+/).filter(Boolean);
   const found = db.people.filter(p =>
@@ -155,6 +157,9 @@ function list(){
       (!groupFilter || p.group===groupFilter) &&
       words.every(w=>FIELDS.map(f=>p[f.key]||"").join(" ").toLowerCase().includes(w)))
     .sort((a,b)=>a.name.localeCompare(b.name));
+  // Daily totals on the On site tab. Search and group filters don't change them.
+  const todays=db.log.filter(v=>!v.void && day(v.in)===day(Date.now()));
+  $("#totals").innerHTML = view==="onsite" ? `<p style="font-size:20px"><b>Checked in today: ${new Set(todays.map(v=>v.pid)).size} people</b> (${todays.length} check-ins)</p>` : "";
   $("#list").innerHTML = found.slice(0,100).map(p=>{
     const v = openVisit(p.id);
     const count = used(p), limit = limitOf(p);
@@ -167,7 +172,7 @@ function list(){
   }).join("") || T.noMatches;
   if(found.length>100) $("#list").insertAdjacentHTML("beforeend","<p>Showing first 100. Type to narrow the list.</p>");
 }
-
+ 
 function loginScreen(){
   $("#app").innerHTML = `<header><h1>${APP_NAME}</h1></header>
     <form class="box"><b>${T.officerSignIn}</b>
@@ -182,7 +187,7 @@ function loginScreen(){
     if(user) note("Signed in");
   };
 }
-
+ 
 function adminScreen(){
   $("main").innerHTML = `<h2>${T.officers}</h2>
     ${db.officers.map(o=>`<div class="row"><div class="info">${esc(o.name)} ${o.admin?"(supervisor)":""}</div>
@@ -205,13 +210,13 @@ function adminScreen(){
     }catch(x){ alert("That is not a valid backup file."); }
   });
 }
-
+ 
 // Check-ins shown in a profile since the last Check out all.
 function history(id){
-  const list=db.log.filter(v=>v.pid===id && !v.cleared).sort((a,b)=>b.in-a.in);
+  const list=db.log.filter(v=>v.pid===id && !v.cleared && !v.void).sort((a,b)=>b.in-a.in);
   return `<div><b>${T.checkIns}</b>${list.map(v=>`<div>${esc(time(v.in))}, ${T.checkedInBy} ${esc(v.inBy)}</div>`).join("")||`<div>${T.noHistory}</div>`}</div>`;
 }
-
+ 
 /* ===== AUDIT LOG (supervisors only) ===== */
 const note = what => { sb.rpc("log_event",{what}).then(()=>{},()=>{}); };
 function describe(a){
@@ -222,6 +227,7 @@ function describe(a){
   if(a.kind==="log"){
     const who=d.who?.name||"unknown";
     if(a.action==="insert") return `Checked in ${who}`;
+    if(n.void && !o.void) return `Undid a check-in for ${who}`;
     if(n.out && !o.out) return `Checked out ${who}`;
     return `${verb} a visit for ${who}`;
   }
@@ -252,7 +258,39 @@ async function auditExport(){
   csv(`audit-${day(Date.now())}.csv`,[["When","Who","What"],...all.map(a=>[new Date(a.at).toLocaleString(),a.actor,describe(a)])]);
   note("Exported the audit log");
 }
-
+ 
+/* ===== CHECK-IN BANNER ===== */
+const BANNER_SECONDS = 3;
+let bannerTimer;
+function banner(p){
+  const red=isTerminated(p);
+  $("#banner")?.remove();
+  document.body.insertAdjacentHTML("beforeend",`<div id="banner" role="status" style="background:var(--${red?"stop":"go"})">
+    <div>${red?`${T.terminated}: `:"&#10003; "}CHECKED IN</div><div>${esc(p.name)}</div><small>${used(p)} ${T.of} ${limitOf(p)}</small></div>`);
+  clearTimeout(bannerTimer);
+  bannerTimer=setTimeout(()=>$("#banner")?.remove(),BANNER_SECONDS*1000);
+}
+ 
+/* ===== UNDO A MISTAKEN CHECK-IN ===== */
+// The entry is marked as undone, not erased, so the audit log keeps it.
+const lastCheckIn = id => db.log.filter(v=>v.pid===id && !v.cleared && !v.void).sort((a,b)=>b.in-a.in)[0];
+function undoAsk(id){
+  const p=db.people.find(x=>x.id===id), v=lastCheckIn(id), d=$("#dlg");
+  if(!p || !v) return;
+  d.innerHTML=`<form><b>Undo this check-in?</b>
+    <span>${esc(p.name)}<br>${esc(time(v.in))}, checked in by ${esc(v.inBy)}</span>
+    <button type="button" id="keep">No, keep it</button>
+    <button type="button" class="stop" id="undo">Yes, undo check in</button></form>`;
+  $("#keep").onclick=()=>profile(id);
+  $("#undo").onclick=()=>{
+    const x=db.log.find(e=>e.id===v.id);   // records may have reloaded
+    d.close();
+    if(!x || x.void) return render();
+    x.void=true; x.voidBy=user.name; x.out=x.out||Date.now(); x.outBy=x.outBy||user.name;
+    save(); render();
+  };
+}
+ 
 /* ===== PROFILE ===== */
 function profile(id){
   const p=db.people.find(x=>x.id===id); if(!p) return;
@@ -263,14 +301,14 @@ function profile(id){
     <div>${v?`${T.inSince} ${time(v.in)}, ${T.checkedInBy} ${esc(v.inBy)}`:T.notOnSite}</div>
     <div><b>${T.checkInsUsed}: ${count} ${T.of} ${limit}</b></div>
     ${history(id)}
-    ${v?`<button type="button" class="stop" data-act="out" data-id="${id}">${T.checkOut}</button>`:""}
+    ${count?`<button type="button" class="stop" data-act="undoAsk" data-id="${id}">Undo check in</button>`:""}
     ${isDenied(p)?"" : count>=limit?`<b>${T.limitReached}</b>` : `<button type="button" class="go" data-act="in" data-id="${id}">${T.checkIn}</button>`}
     <button type="button" data-act="edit" data-id="${id}">${T.edit}</button>
     <button value="close">${T.close||"Close"}</button></form>`;
   d.onclose=()=>{ if(user && $("#list")) list(); };
   if(!d.open) d.showModal();
 }
-
+ 
 /* ===== ADD / EDIT EMPLOYEE ===== */
 function editPerson(id){
   const p = db.people.find(x=>x.id===id) || {};
@@ -292,16 +330,39 @@ function editPerson(id){
       p.limit=Number(f.elements.limit.value)||DEFAULT_LIMIT;
       addGroup(p.group);
       if(!id){ p.id=uid(); db.people.push(p); }
-    } else if(d.returnValue==="delete" && confirm("Delete "+p.name+"? Past visits stay in reports.")){
-      closeVisits(id);
-      db.people=db.people.filter(x=>x.id!==id);
+    } else if(d.returnValue==="delete"){ return askDelete(p);
     } else return;
     save(); render();
   };
   d.showModal();
 }
+// Supervisor only: password first, then a final confirmation.
+function askDelete(p){
+  const d=$("#dlg"); d.onclose=null;
+  d.innerHTML=`<form><b>Delete ${esc(p.name)}?</b><span>Step 1 of 2: enter your password.</span>
+    <input name="p" type="password" placeholder="Your password" autocomplete="off" required>
+    <button type="button" id="stopDelete">Cancel</button><button class="stop">Continue</button></form>`;
+  const f=d.querySelector("form");
+  $("#stopDelete").onclick=()=>d.close();
+  f.onsubmit=async e=>{ e.preventDefault();
+    const {data}=await sb.auth.getSession();
+    const res=await sb.auth.signInWithPassword({email:data.session.user.email,password:f.elements.p.value});
+    if(res.error) return alert("Not deleted: "+res.error.message);
+    if(!d.open) return;
+    d.innerHTML=`<form><b>Permanently delete ${esc(p.name)}?</b>
+      <span>Step 2 of 2: this cannot be undone. Past visits stay in exports.</span>
+      <button type="button" id="stopDelete">No, keep employee</button>
+      <button type="button" class="stop" id="doDelete">Yes, delete</button></form>`;
+    $("#stopDelete").onclick=()=>d.close();
+    $("#doDelete").onclick=()=>{
+      closeVisits(p.id); db.people=db.people.filter(x=>x.id!==p.id);
+      d.close(); save(); render();
+    };
+  };
+  if(!d.open) d.showModal();
+}
 function addGroup(g){ if(g && !db.groups.includes(g)) db.groups.push(g); }
-
+ 
 /* ===== IMPORT / EXPORT ===== */
 function parseCSV(t){
   const rows=[[""]]; let q=false;
@@ -356,14 +417,14 @@ function dailyExport(){
   const d=prompt("Date to export (YYYY-MM-DD)",day(Date.now()));
   if(!d) return;
   // Includes anyone on site at any point that day, including overnight stays.
-  const visits=db.log.filter(v=>day(v.in)<=d && day(v.out||Date.now())>=d);
+  const visits=db.log.filter(v=>!v.void && day(v.in)<=d && day(v.out||Date.now())>=d);
   visits.sort((a,b)=>lastFirst(a.who.name).localeCompare(lastFirst(b.who.name),undefined,{sensitivity:"base"}) || a.in-b.in);
   if(!visits.length) return alert("No one was on site on "+d+".");
   note("Exported on-site report for "+d);
   csv(`onsite-${d}.csv`,[[...FIELDS.map(f=>f.label),"Time in","Checked in by","Time out","Checked out by"],
     ...visits.map(v=>[...FIELDS.map(f=>v.who[f.key]),time(v.in),v.inBy,time(v.out),v.outBy])]);
 }
-
+ 
 /* ===== BUTTON ACTIONS ===== */
 // Officer accounts are changed by a server function, so no secret key is ever in this page.
 async function officerCall(body){
@@ -387,7 +448,7 @@ function addOfficerForm(){
     if(ok){ d.close(); render(); alert(T.officerAdded); } };
   d.showModal();
 }
-
+ 
 // Any officer can use this, but must enter their password and press Accept.
 async function checkOutAll(){
   await queue; await load();
@@ -413,8 +474,9 @@ async function checkOutAll(){
   };
   d.showModal();
 }
-
+ 
 const actions={
+  undoAsk,
   auditExport,
   allOut:checkOutAll,
   addOfficer:addOfficerForm,
@@ -428,7 +490,8 @@ const actions={
     $("#dlg").close();
     if(isDenied(p)) return;
     if(used(p)>=limitOf(p)) return alert("Check-in limit reached for "+p.name+".");
-    db.log.push({id:uid(),pid:id,who:{...p},in:Date.now(),inBy:user.name}); save(); filter=""; render(); },
+    const vid=uid(); db.log.push({id:vid,pid:id,who:{...p},in:Date.now(),inBy:user.name}); save(); filter=""; render();
+    queue.then(()=>{ if(db.log.some(v=>v.id===vid)) banner(p); }); },   // only after it saves
   out:id=>{ $("#dlg").close(); if(!openVisit(id)) return render(); closeVisits(id); save(); render(); },
   edit:id=>{ $("#dlg").close(); editPerson(id); },
   daily:dailyExport,
@@ -449,3 +512,4 @@ if("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch
 </script>
 </body>
 </html>
+ 
