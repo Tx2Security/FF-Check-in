@@ -59,6 +59,11 @@ dialog form{display:grid;gap:8px}
 const T = CONFIG.text, APP_NAME = CONFIG.appName, LOGOUT_MINUTES = CONFIG.logoutMinutes;
 const FIELDS = CONFIG.fields, SUPABASE_URL = CONFIG.supabaseUrl, SUPABASE_KEY = CONFIG.supabaseKey;
 document.title = APP_NAME;
+const STATES = "AL Alabama,AK Alaska,AZ Arizona,AR Arkansas,CA California,CO Colorado,CT Connecticut,DE Delaware,FL Florida,GA Georgia,HI Hawaii,ID Idaho,IL Illinois,IN Indiana,IA Iowa,KS Kansas,KY Kentucky,LA Louisiana,ME Maine,MD Maryland,MA Massachusetts,MI Michigan,MN Minnesota,MS Mississippi,MO Missouri,MT Montana,NE Nebraska,NV Nevada,NH New Hampshire,NJ New Jersey,NM New Mexico,NY New York,NC North Carolina,ND North Dakota,OH Ohio,OK Oklahoma,OR Oregon,PA Pennsylvania,RI Rhode Island,SC South Carolina,SD South Dakota,TN Tennessee,TX Texas,UT Utah,VT Vermont,VA Virginia,WA Washington,WV West Virginia,WI Wisconsin,WY Wyoming".split(",").map(s=>s.slice(0,2)+" - "+s.slice(3));
+// Accepts "TX", "Texas" or "TX - Texas" from an imported file.
+const toState = v => STATES.find(s=>[s,s.slice(0,2),s.slice(5)].some(x=>x.toLowerCase()===String(v).trim().toLowerCase())) || v;
+if(!FIELDS.some(f=>f.key==="plateState")) FIELDS.splice((FIELDS.findIndex(f=>f.key==="plate")+1)||FIELDS.length,0,
+  {key:"plateState",label:"License plate state",aliases:["license plate state","plate state"]});
 FIELDS.find(f=>f.key==="vehicle")?.aliases.push("vehicles");   // Guestlist heading
 for(const [k,v] of Object.entries(CONFIG.colors)) document.documentElement.style.setProperty("--"+k,v);
 document.querySelector('meta[name="theme-color"]').content = CONFIG.colors.bar;
@@ -340,7 +345,7 @@ function profile(id){
 function editPerson(id){
   const p = db.people.find(x=>x.id===id) || {};
   $("#dlg").innerHTML = `<form method="dialog"><b>${id?T.editEmployee:T.newEmployee}</b>
-    ${FIELDS.map(f=>`<label>${f.label}<br><input name="${f.key}" style="width:100%" value="${esc(p[f.key])}" ${f.key==="name"?"required":""} ${f.key==="group"?'list="groups"':""}></label>`).join("")}
+    ${FIELDS.map(f=>f.key==="plateState"?`<label>${f.label}<br><select name="plateState" style="width:100%"><option value="">Select a state</option>${[...new Set([p.plateState,...STATES])].filter(Boolean).sort().map(s=>`<option ${s===p.plateState?"selected":""}>${esc(s)}</option>`).join("")}</select></label>`:`<label>${f.label}<br><input name="${f.key}" style="width:100%" value="${esc(p[f.key])}" ${f.key==="name"?"required":""} ${f.key==="group"?'list="groups"':""}></label>`).join("")}
     <label>${T.limitLabel}<br><input name="limit" type="number" min="1" step="1" style="width:100%" value="${limitOf(p)}"></label>
     ${id?history(id):""}
     <datalist id="groups">${db.groups.map(g=>`<option value="${esc(g)}">`).join("")}</datalist>
@@ -417,6 +422,7 @@ function importCSV(text){
     const lim=col(["check-in limit","daily limit"]); if(lim>=0 && Number(r[lim])>0) data.limit=Math.floor(Number(r[lim]));
     data.name = data.name || [r[first],r[last]].filter(Boolean).join(" ").trim();
     if(!data.name) return;
+    if(data.plateState) data.plateState=toState(data.plateState);
     // Matches on name (and plate if the file has one) so re-importing does not duplicate.
     const old=db.people.find(p=>p.name.toLowerCase()===data.name.toLowerCase() && (!data.plate||!p.plate||p.plate===data.plate));
     if(old){ Object.assign(old,data); updated++; } else { db.people.push({id:uid(),...data}); added++; }
