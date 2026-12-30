@@ -31,7 +31,9 @@ dialog form{display:grid;gap:8px}
 #banner{position:fixed;left:0;right:0;top:0;z-index:20;pointer-events:none;color:#fff;text-align:center;font-weight:700;font-size:30px;padding:calc(20px + env(safe-area-inset-top,0px)) 16px 20px}
 /* Desktop: menu buttons sit in the top bar. Phones: they move into a side menu. */
 #menu{display:contents}
-#burger,#shade,#menu .m{display:none}
+#burger,#shade{display:none}
+/* These actions live in the menu on every screen size. */
+.bar > button[data-act="edit"],.bar > button[data-act="daily"],.bar > button[data-act="allOut"]{display:none}
 @media (max-width:700px){
   header{flex-wrap:nowrap}
   header h1{margin:0;font-size:18px}
@@ -39,10 +41,9 @@ dialog form{display:grid;gap:8px}
   #burger{display:block;order:-1;font-size:22px;padding:6px 12px}
   #menu{display:flex;flex-direction:column;gap:10px;position:fixed;top:0;bottom:0;left:0;width:min(280px,80vw);z-index:15;
     background:var(--bar);overflow-y:auto;padding:calc(16px + env(safe-area-inset-top,0px)) 14px 16px;transform:translateX(-100%);visibility:hidden;transition:transform .2s,visibility .2s}
-  #menu button,#menu .m{display:block;text-align:left;padding:14px}
+  #menu button{display:block;text-align:left;padding:14px}
   .menu-open #menu{transform:none;visibility:visible}
   .menu-open #shade{display:block;position:fixed;inset:0;background:rgba(0,0,0,.5);z-index:14}
-  .bar > button[data-act="edit"],.bar > button[data-act="daily"],.bar > button[data-act="allOut"]{display:none}
   .bar select{width:100%}
   main{padding:10px}
 }
@@ -178,11 +179,13 @@ function render(){
     <button id="burger" aria-label="Menu" aria-expanded="false">&#9776;</button>
     <div id="shade"></div>
     <nav id="menu">
-    ${["gate","onsite","admin","audit","settings"].filter(v=>!["admin","audit"].includes(v)||user.admin).map(v=>
+    ${["gate","onsite"].filter(v=>!["admin","audit"].includes(v)||user.admin).map(v=>
       `<button data-act="view" data-id="${v}">${{gate:T.gate,onsite:T.onSite,admin:T.admin,audit:T.audit||"Audit log",settings:"Settings"}[v]}</button>`).join("")}
     <button class="m" data-act="edit">${T.addEmployee}</button>
     <button class="m" data-act="daily">${T.exportDay}</button>
     <button class="m stop" data-act="allOut">${T.checkOutAll}</button>
+    ${["admin","audit","settings"].filter(v=>!["admin","audit"].includes(v)||user.admin).map(v=>
+      `<button data-act="view" data-id="${v}">${{gate:T.gate,onsite:T.onSite,admin:T.admin,audit:T.audit||"Audit log",settings:"Settings"}[v]}</button>`).join("")}
     <button data-act="logout">${T.signOut}</button></nav></header><main></main>`;
   const setMenu = open => { document.body.classList.toggle("menu-open",open); $("#burger").setAttribute("aria-expanded",open); };
   setMenu(false);
