@@ -68,12 +68,14 @@ dialog{background:var(--bg);color:var(--ink);border-radius:14px}
   dialog:has(.profile){width:100vw;max-width:100vw;height:100dvh;max-height:100dvh;margin:0;border:0;border-radius:0}
 }
 header button[data-act="logout"]{background:var(--warn);border-color:var(--warn);color:#10243e;font-weight:700}
+#net{position:fixed;left:0;right:0;bottom:0;z-index:19;background:var(--warn);color:#10243e;font-weight:700;text-align:center;padding:8px 12px calc(8px + env(safe-area-inset-bottom,0px))}
+body:has(#net){padding-bottom:60px}
 </style>
 </head>
 <body>
 <div id="app"></div>
 <dialog id="dlg"></dialog>
- 
+
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
 <script src="config.js"></script>
 <script>
@@ -89,12 +91,12 @@ if(!FIELDS.some(f=>f.key==="plateState")) FIELDS.splice((FIELDS.findIndex(f=>f.k
 FIELDS.find(f=>f.key==="vehicle")?.aliases.push("vehicles");   // Guestlist heading
 for(const [k,v] of Object.entries(CONFIG.colors)) document.documentElement.style.setProperty("--"+k,v);
 document.querySelector('meta[name="theme-color"]').content = CONFIG.colors.bar;
- 
+
 /* ===== DATA (shared by all devices) ===== */
 let db = {officers:[], people:[], groups:[], log:[]};
 let user = null, view = "gate", filter = "", groupFilter = "", idle;
 let sb, saved = new Map(), queue = Promise.resolve(), redraw;
- 
+
 // Every record is stored as one row: kind + id + data.
 function rows(){
   return new Map([
@@ -104,31 +106,84 @@ function rows(){
   ].map(([kind,id,data])=>[kind+"|"+id,{kind,id,data:JSON.parse(JSON.stringify(data))}]));
 }
 const same = (a,b) => a && JSON.stringify(a.data,Object.keys(a.data).sort())===JSON.stringify(b.data,Object.keys(b.data).sort());
- 
-// Sends only what changed on this device.
+
+/* ===== OFFLINE: a copy of the records and unsent changes live on this device ===== */
+const read = k => { try{ return JSON.parse(localStorage.getItem(k)); }catch(e){ return null; } };
+let pending = read("gatePending") || {};
+const waiting = () => Object.keys(pending).length;
+function keep(){
+  try{ localStorage.setItem("gatePending",JSON.stringify(pending)); }
+  catch(e){ alert("This device could not store the change. Do not close the app until it is online."); }
+  try{ localStorage.setItem("gateCache",JSON.stringify({user,db})); }catch(e){}
+  status();
+}
+function status(){
+  let s=$("#net"); const off=!navigator.onLine;
+  if(!user || (!off && !waiting())){ s?.remove(); return; }
+  if(!s){ document.body.insertAdjacentHTML("beforeend",'<div id="net" role="status"></div>'); s=$("#net"); }
+  s.textContent=(off?"OFFLINE. BOLO and other lists may be out of date. ":"Uploading. ")+waiting()+" change(s) waiting.";
+}
+// Notes what changed, stores it, then uploads if possible.
 function save(){
-  const now=rows(), changed=[...now].filter(([k,r])=>!same(saved.get(k),r)).map(x=>x[1]);
-  const gone=[...saved].filter(([k])=>!now.has(k)).map(x=>x[1]);
-  saved=now;
-  queue=queue.then(async()=>{
-    for(let i=0;i<changed.length;i+=500) check(await sb.from("records").upsert(changed.slice(i,i+500)));
-    for(const r of gone) check(await sb.from("records").delete().match({kind:r.kind,id:r.id}));
-  }).catch(async e=>{ alert("NOT SAVED: "+e.message+"\nCheck the connection, then try again."); await load(); });
+  const now=rows();
+  for(const [k,r] of now) if(!same(saved.get(k),r)) pending[k]={row:r};
+  for(const [k,r] of saved) if(!now.has(k)) pending[k]={row:r,del:true};
+  saved=now; keep();
+  queue=queue.then(flush);
 }
 function check(res){ if(res.error) throw res.error; return res.data; }
- 
+async function send(list){
+  const puts=list.filter(x=>!x[1].del);
+  if(puts.length) check(await sb.from("records").upsert(puts.map(x=>x[1].row)));
+  for(const [,c] of list.filter(x=>x[1].del)) check(await sb.from("records").delete().match({kind:c.row.kind,id:c.row.id}));
+  list.forEach(([k,c])=>{ if(pending[k]===c) delete pending[k]; });
+  keep();
+}
+let warned=false;
+async function flush(){
+  if(!navigator.onLine || !user) return;
+  const all=Object.entries(pending);
+  for(let i=0;i<all.length;i+=200){
+    const part=all.slice(i,i+200);
+    try{ await send(part); }
+    catch(e){
+      // Try one at a time so a single bad record cannot hold back the rest.
+      for(const one of part) try{ await send([one]); }
+        catch(err){ if(!warned && !/fetch|network/i.test(err.message)){ warned=true; alert("A change could not be uploaded and is still waiting: "+err.message); } }
+    }
+  }
+}
+
 async function load(){
+  if(!navigator.onLine || !user) return;
   try{
     let all=[];
     for(let from=0;;from+=1000){
       const part=check(await sb.from("records").select("kind,id,data").order("kind").order("id").range(from,from+999));
       all=all.concat(part); if(part.length<1000) break;
     }
-    const of=k=>all.filter(r=>r.kind===k).map(r=>r.data);
-    db={officers:check(await sb.from("officers").select("*").order("name")), people:of("people"), log:of("log"), groups:of("groups").map(g=>g.name)};
-    saved=rows(); refresh();
-  }catch(e){ alert("Could not load records: "+e.message); }
+    const officers=check(await sb.from("officers").select("*").order("name"));
+    const me=officers.find(o=>o.user_id===user.user_id);
+    if(!me){ alert("Your account no longer has access."); return forget(); }
+    user=me;
+    // Changes not yet uploaded stay on top of what the server has.
+    const map=new Map(all.map(r=>[r.kind+"|"+r.id,r]));
+    for(const [k,c] of Object.entries(pending)) c.del ? map.delete(k) : map.set(k,c.row);
+    const of=kind=>[...map.values()].filter(r=>r.kind===kind).map(r=>r.data);
+    db={officers, people:of("people"), log:of("log"), groups:of("groups").map(g=>g.name)};
+    saved=rows(); keep(); refresh();
+  }catch(e){ console.warn("Could not load records",e); }
 }
+async function forget(){
+  try{ localStorage.removeItem("gateCache"); }catch(e){}
+  await sb.auth.signOut({scope:"local"});
+  user=null; db={officers:[],people:[],groups:[],log:[]}; saved=new Map(); $("#dlg").close(); status(); render();
+}
+const sync = () => { queue=queue.then(flush).then(load); };
+addEventListener("online",()=>{ status(); sync(); });
+addEventListener("offline",status);
+setInterval(()=>{ if(user && waiting()) queue=queue.then(flush); },30000);
+
 // Redraws after changes, without interrupting typing or an open form.
 function refresh(){
   clearTimeout(redraw);
@@ -136,12 +191,15 @@ function refresh(){
     if(view==="audit"||view==="settings") return;
     if(view!=="admin" && $("#list")) list(); else render(); },300);
 }
- 
+
 async function start(){
   if(!window.supabase || SUPABASE_URL.startsWith("PASTE")){ $("#app").innerHTML="<p>Not connected. Check the internet and the Supabase values in index.html.</p>"; return; }
   sb=supabase.createClient(SUPABASE_URL,SUPABASE_KEY);   // stays signed in until Sign out
   const {data}=await sb.auth.getSession();
-  if(data.session) await enter(data.session.user.id); else render();
+  const cache=read("gateCache");
+  if(cache?.user && (data.session || !navigator.onLine)){
+    user=cache.user; db=cache.db; saved=rows(); render(); resetIdle(); status(); sync();
+  } else if(data.session) await enter(data.session.user.id); else render();
   sb.channel("records").on("postgres_changes",{event:"*",schema:"public",table:"records"},()=>{
     clearTimeout(start.t); start.t=setTimeout(()=>{ if(user) queue=queue.then(load); },500);
   }).subscribe();
@@ -160,18 +218,18 @@ const time = t => t ? new Date(t).toLocaleString() : "";
 // A person can have several open check-ins. This returns the latest one.
 const openVisit = id => db.log.filter(v=>v.pid===id && !v.out).sort((a,b)=>b.in-a.in)[0];
 const closeVisits = id => db.log.filter(v=>v.pid===id && !v.out).forEach(v=>{ v.out=Date.now(); v.outBy=user.name; });
- 
+
 /* Group rules. Capital letters don't matter. */
 const hasWord = (p,words) => words.some(w=>(p.group||"").toLowerCase().includes(w.toLowerCase()));
 const isBolo = p => hasWord(p,CONFIG.bannedGroups);
 const isTerminated = p => hasWord(p,CONFIG.terminatedGroups);
 const isDenied = p => p.deny || isBolo(p);
- 
+
 /* Total check-in limit. Resets with Check out all. */
 const DEFAULT_LIMIT = CONFIG.defaultLimit;
 const limitOf = p => Number(p.limit) || DEFAULT_LIMIT;
 const used = p => db.log.filter(v=>v.pid===p.id && !v.cleared && !v.void).length;
- 
+
 /* ===== SCREENS ===== */
 function render(){
   if(!user) return loginScreen();
@@ -206,7 +264,7 @@ function render(){
   $("#gf").onchange = e => { groupFilter=e.target.value; list(); };
   list();
 }
- 
+
 function list(){
   const words = filter.toLowerCase().split(/[\s,]+/).filter(Boolean);
   const found = db.people.filter(p =>
@@ -229,7 +287,7 @@ function list(){
   }).join("") || T.noMatches;
   if(found.length>100) $("#list").insertAdjacentHTML("beforeend","<p>Showing first 100. Type to narrow the list.</p>");
 }
- 
+
 function loginScreen(){
   $("#app").innerHTML = `<header><h1>${APP_NAME}</h1></header>
     <form class="box"><b>${T.officerSignIn}</b>
@@ -244,7 +302,7 @@ function loginScreen(){
     if(user) note("Signed in");
   };
 }
- 
+
 function adminScreen(){
   $("main").innerHTML = `<h2>${T.officers}</h2>
     ${db.officers.map(o=>`<div class="row"><div class="info">${esc(o.name)} ${o.admin?"(supervisor)":""}</div>
@@ -267,13 +325,13 @@ function adminScreen(){
     }catch(x){ alert("That is not a valid backup file."); }
   });
 }
- 
+
 // Check-ins shown in a profile since the last Check out all.
 function history(id){
   const list=db.log.filter(v=>v.pid===id && !v.cleared && !v.void).sort((a,b)=>b.in-a.in);
   return `<div><b>${T.checkIns}</b>${list.map(v=>`<div>${esc(time(v.in))}, ${T.checkedInBy} ${esc(v.inBy)}</div>`).join("")||`<div>${T.noHistory}</div>`}</div>`;
 }
- 
+
 /* ===== AUDIT LOG (supervisors only) ===== */
 const note = what => { sb.rpc("log_event",{what}).then(()=>{},()=>{}); };
 function describe(a){
@@ -315,7 +373,7 @@ async function auditExport(){
   csv(`audit-${day(Date.now())}.csv`,[["When","Who","What"],...all.map(a=>[new Date(a.at).toLocaleString(),a.actor,describe(a)])]);
   note("Exported the audit log");
 }
- 
+
 /* ===== SETTINGS (saved on this device) ===== */
 let prefs={dark:null,large:false,banner:3,focus:false};
 try{ Object.assign(prefs,JSON.parse(localStorage.getItem("gatePrefs"))); }catch(e){}
@@ -347,7 +405,7 @@ function settingsScreen(){
     applyPrefs();
   };
 }
- 
+
 /* ===== CHECK-IN BANNER ===== */
 const BANNER_SECONDS = 3;
 let bannerTimer;
@@ -360,7 +418,7 @@ function banner(p){
   clearTimeout(bannerTimer);
   bannerTimer=setTimeout(()=>$("#banner")?.remove(),(prefs.banner||BANNER_SECONDS)*1000);
 }
- 
+
 /* ===== UNDO A MISTAKEN CHECK-IN ===== */
 // The entry is marked as undone, not erased, so the audit log keeps it.
 const lastCheckIn = id => db.log.filter(v=>v.pid===id && !v.cleared && !v.void).sort((a,b)=>b.in-a.in)[0];
@@ -380,7 +438,7 @@ function undoAsk(id){
     save(); render();
   };
 }
- 
+
 /* ===== PROFILE ===== */
 function profile(id){
   const p=db.people.find(x=>x.id===id); if(!p) return;
@@ -401,7 +459,7 @@ function profile(id){
   d.onclose=()=>{ if(user && $("#list")) list(); };
   if(!d.open) d.showModal();
 }
- 
+
 /* ===== ADD / EDIT EMPLOYEE ===== */
 function editPerson(id){
   const p = db.people.find(x=>x.id===id) || {};
@@ -455,7 +513,7 @@ function askDelete(p){
   if(!d.open) d.showModal();
 }
 function addGroup(g){ if(g && !db.groups.includes(g)) db.groups.push(g); }
- 
+
 /* ===== IMPORT / EXPORT ===== */
 function parseCSV(t){
   const rows=[[""]]; let q=false;
@@ -518,7 +576,7 @@ function dailyExport(){
   csv(`onsite-${d}.csv`,[[...FIELDS.map(f=>f.label),"Time in","Checked in by","Time out","Checked out by"],
     ...visits.map(v=>[...FIELDS.map(f=>v.who[f.key]),time(v.in),v.inBy,time(v.out),v.outBy])]);
 }
- 
+
 /* ===== BUTTON ACTIONS ===== */
 // Officer accounts are changed by a server function, so no secret key is ever in this page.
 async function officerCall(body){
@@ -542,7 +600,7 @@ function addOfficerForm(){
     if(ok){ d.close(); render(); alert(T.officerAdded); } };
   d.showModal();
 }
- 
+
 // Any officer can use this, but must enter their password and press Accept.
 async function checkOutAll(){
   await queue; await load();
@@ -568,7 +626,7 @@ async function checkOutAll(){
   };
   d.showModal();
 }
- 
+
 const actions={
   undoAsk,
   auditExport,
@@ -579,7 +637,11 @@ const actions={
   delOfficer:async id=>{ if(confirm("Remove this officer's account?") && await officerCall({action:"remove",id})) render(); },
   profile:id=>profile(id),
   view:id=>{ view=id; render(); },
-  logout:async()=>{ await queue; await sb.rpc("log_event",{what:"Signed out"}); await sb.auth.signOut({scope:"local"}); user=null; db={officers:[],people:[],groups:[],log:[]}; saved=new Map(); $("#dlg").close(); render(); },
+  logout:async()=>{
+    await queue; await flush();
+    if(!navigator.onLine || waiting()) return alert("Connect to the internet and let changes upload before signing out.");
+    await sb.rpc("log_event",{what:"Signed out"}); await forget();
+  },
   in:id=>{ const p=db.people.find(x=>x.id===id);
     $("#dlg").close();
     if(isDenied(p)) return;
@@ -606,4 +668,3 @@ if("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch
 </script>
 </body>
 </html>
- 
