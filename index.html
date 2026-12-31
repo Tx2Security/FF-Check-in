@@ -61,6 +61,7 @@ input[type=checkbox]{min-height:0;width:24px;height:24px}
 .stats{display:flex;gap:10px;margin-bottom:10px}
 .stats div,.profile section{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px 16px}
 .stats div{flex:1;color:var(--mute)}.stats b{display:block;font-size:34px;color:var(--ink)}
+dialog .profile{display:grid;gap:12px;align-content:start}
 dialog{background:var(--bg);color:var(--ink);border-radius:14px}
 .profile h2{margin:0;font-size:28px}.profile section{display:grid;gap:8px}.profile small{color:var(--mute)}
 .profile .back{justify-self:start}.profile .big{min-height:60px;font-size:20px}
@@ -417,12 +418,8 @@ function settingsScreen(){
   $("main").innerHTML=`<h2>Settings</h2>${box("sDark","Dark mode",isDark())}${box("sLarge","Larger text",prefs.large)}${box("sFocus","Jump to search after check-in",prefs.focus)}
     <label class="row"><span class="info">Check-in banner</span><select id="sBanner">${[[2,"2 seconds"],[3,"3 seconds"],[5,"5 seconds"],[0,"Off (terminated still shows)"]].map(([v,l])=>`<option value="${v}" ${prefs.banner===v?"selected":""}>${l}</option>`).join("")}</select></label>
     <p>These apply to this device only.</p>
-    <form id="pwForm" class="box"><b>Change password</b>
-    <input name="cur" type="password" placeholder="Current password" autocomplete="current-password" required>
-    <input name="p1" type="password" placeholder="New password (8 or more)" minlength="8" autocomplete="new-password" required>
-    <input name="p2" type="password" placeholder="New password again" minlength="8" autocomplete="new-password" required>
-    <button class="go">Change password</button></form>`;
-  $("#pwForm").onsubmit=changePassword;
+    <button type="button" class="row" id="pwOpen"><span class="info"><b>Change password</b></span><span>&#8250;</span></button>`;
+  $("#pwOpen").onclick=passwordScreen;
   $("main").onchange=e=>{
     const k={sDark:"dark",sLarge:"large",sFocus:"focus",sBanner:"banner"}[e.target.id]; if(!k) return;
     prefs[k]=k==="banner"?Number(e.target.value):e.target.checked;
@@ -431,6 +428,22 @@ function settingsScreen(){
   };
 }
 
+// Opens like a profile: full screen on phones.
+function passwordScreen(){
+  const d=$("#dlg"); d.onclose=null;
+  d.innerHTML=`<form class="profile">
+    <button type="button" class="back" id="pwBack">&#8249; Back</button>
+    <h2>Change password</h2>
+    <section>
+      <label>Current password<br><input name="cur" type="password" autocomplete="current-password" style="width:100%" required></label>
+      <label>New password (8 or more)<br><input name="p1" type="password" minlength="8" autocomplete="new-password" style="width:100%" required></label>
+      <label>New password again<br><input name="p2" type="password" minlength="8" autocomplete="new-password" style="width:100%" required></label>
+    </section>
+    <button class="go big">Save new password</button></form>`;
+  $("#pwBack").onclick=()=>d.close();
+  d.querySelector("form").onsubmit=changePassword;
+  d.showModal();
+}
 async function changePassword(e){
   e.preventDefault();
   const form=e.target, x=form.elements;
@@ -442,7 +455,7 @@ async function changePassword(e){
   if(check.error) return alert("Not changed: "+check.error.message);
   const res=await sb.auth.updateUser({password:x.p1.value});
   if(res.error) return alert("Not changed: "+res.error.message);
-  form.reset(); note("Changed their password"); alert("Password changed.");
+  form.reset(); $("#dlg").close(); note("Changed their password"); alert("Password changed.");
 }
 
 /* ===== CHECK-IN BANNER ===== */
