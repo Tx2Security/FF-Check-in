@@ -6,7 +6,8 @@
 <title>Firefly Check-In</title>
 <link rel="manifest" href="manifest.json">
 <meta name="theme-color" content="#17324d">
-<link rel="apple-touch-icon" href="icon-192.png">
+<link rel="apple-touch-icon" href="logo-192.png">
+<link rel="icon" href="logo-192.png">
 <style>
 *{box-sizing:border-box}
 body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.45 "Segoe UI",Roboto,Arial,sans-serif}
@@ -70,6 +71,7 @@ dialog{background:var(--bg);color:var(--ink);border-radius:14px}
 header button[data-act="logout"]{background:var(--warn);border-color:var(--warn);color:#10243e;font-weight:700}
 #net{position:fixed;left:0;right:0;bottom:0;z-index:19;background:var(--warn);color:#10243e;font-weight:700;text-align:center;padding:8px 12px calc(8px + env(safe-area-inset-bottom,0px))}
 body:has(#net){padding-bottom:60px}
+.brand{width:100%;height:auto;background:#fff;border-radius:10px}
 </style>
 </head>
 <body>
@@ -304,7 +306,7 @@ function list(){
 
 function loginScreen(){
   $("#app").innerHTML = `<header><h1>${APP_NAME}</h1></header>
-    <form class="box"><b>${T.officerSignIn}</b>
+    <form class="box"><img src="tx2-gatekeeper-logo.png" alt="TX2 GateKeeper" class="brand"><b>${T.officerSignIn}</b>
     <input name="n" type="email" placeholder="${T.email}" required>
     <input name="p" type="password" placeholder="${T.password}" required>
     <button class="go">${T.signIn}</button></form>`;

@@ -1,6 +1,6 @@
 // Keeps a copy of the app so it can open without internet. Records are not cached here.
-const CACHE="gate-v3";
-const FILES=["./","index.html","config.js","manifest.json","icon-192.png","icon-512.png","https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"];
+const CACHE="gate-v4";
+const FILES=["./","index.html","config.js","manifest.json","logo-192.png","logo-512.png","tx2-gatekeeper-logo.png","https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"];
 self.addEventListener("install",e=>{ self.skipWaiting();
   e.waitUntil(caches.open(CACHE).then(c=>Promise.allSettled(FILES.map(f=>c.add(f))))); });
 self.addEventListener("activate",e=>e.waitUntil(self.clients.claim()));
