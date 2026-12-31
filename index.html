@@ -72,6 +72,9 @@ header button[data-act="logout"]{background:var(--warn);border-color:var(--warn)
 #net{position:fixed;left:0;right:0;bottom:0;z-index:19;background:var(--warn);color:#10243e;font-weight:700;text-align:center;padding:8px 12px calc(8px + env(safe-area-inset-bottom,0px))}
 body:has(#net){padding-bottom:60px}
 .brand{width:100%;height:auto;background:#fff;border-radius:10px}
+header h1{display:flex;align-items:center;gap:10px}
+.headlogo{display:block;height:76px;width:auto;background:#fff;border-radius:10px;padding:2px}
+@media (max-width:700px){ .headlogo{height:56px;max-width:46vw;object-fit:contain} }
 </style>
 </head>
 <body>
@@ -249,7 +252,7 @@ const used = p => db.log.filter(v=>v.pid===p.id && !v.cleared && !v.void).length
 /* ===== SCREENS ===== */
 function render(){
   if(!user) return loginScreen();
-  $("#app").innerHTML = `<header><h1>${APP_NAME}</h1>
+  $("#app").innerHTML = `<header><h1><img src="tx2-gatekeeper-logo.png" alt="${APP_NAME}" class="headlogo"></h1>
     <span>${esc(user.name)}, ${new Set(db.log.filter(v=>!v.out).map(v=>v.pid)).size} ${T.onSiteCount}</span>
     <button id="burger" aria-label="Menu" aria-expanded="false">&#9776;</button>
     <div id="shade"></div>
@@ -305,7 +308,7 @@ function list(){
 }
 
 function loginScreen(){
-  $("#app").innerHTML = `<header><h1>${APP_NAME}</h1></header>
+  $("#app").innerHTML = `<header><h1><img src="tx2-gatekeeper-logo.png" alt="${APP_NAME}" class="headlogo"></h1></header>
     <form class="box"><img src="tx2-gatekeeper-logo.png" alt="TX2 GateKeeper" class="brand"><b>${T.officerSignIn}</b>
     <input name="n" type="email" placeholder="${T.email}" required>
     <input name="p" type="password" placeholder="${T.password}" required>
