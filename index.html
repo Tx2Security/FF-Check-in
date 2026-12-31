@@ -274,7 +274,7 @@ function render(){
   if(view==="admin") return adminScreen();
   if(view==="audit") return auditScreen();
   if(view==="settings") return settingsScreen();
-  $("main").innerHTML = `<input id="search" placeholder="${T.search}" value="${esc(filter)}">
+  $("main").innerHTML = `<input id="search" type="search" name="gk-find-${Date.now()}" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" data-lpignore="true" data-1p-ignore aria-autocomplete="none" placeholder="${T.search}" value="${esc(filter)}">
     <div class="bar">
     <select id="gf"><option value="">${T.allGroups}</option>${db.groups.map(g=>`<option ${g===groupFilter?"selected":""}>${esc(g)}</option>`).join("")}</select>
     <button data-act="edit">${T.addEmployee}</button>
