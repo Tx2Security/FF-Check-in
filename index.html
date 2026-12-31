@@ -114,7 +114,8 @@ const waiting = () => Object.keys(pending).length;
 function keep(){
   try{ localStorage.setItem("gatePending",JSON.stringify(pending)); }
   catch(e){ alert("This device could not store the change. Do not close the app until it is online."); }
-  try{ localStorage.setItem("gateCache",JSON.stringify({user,db})); }catch(e){}
+  try{ if(user) localStorage.setItem("gateCache",JSON.stringify({user,db})); }
+  catch(e){ alert("This device could not save an offline copy. Do not rely on it offline."); }
   status();
 }
 function status(){
@@ -139,9 +140,19 @@ async function send(list){
   list.forEach(([k,c])=>{ if(pending[k]===c) delete pending[k]; });
   keep();
 }
+const signedIn = async () => { try{ return !!(await sb.auth.getSession()).data.session; }catch(e){ return false; } };
+// Only ask for a new sign-in when the server can actually be reached.
+async function checkAccess(){
+  try{ if(!(await fetch(SUPABASE_URL+"/auth/v1/health",{headers:{apikey:SUPABASE_KEY},cache:"no-store"})).ok) return; }
+  catch(e){ return; }
+  if(!user || await signedIn()) return;
+  user=null; $("#dlg").close(); status(); render();
+  alert("Please sign in again. Changes waiting on this device are kept.");
+}
 let warned=false;
 async function flush(){
   if(!navigator.onLine || !user) return;
+  if(!await signedIn()) return checkAccess();
   const all=Object.entries(pending);
   for(let i=0;i<all.length;i+=200){
     const part=all.slice(i,i+200);
@@ -156,6 +167,7 @@ async function flush(){
 
 async function load(){
   if(!navigator.onLine || !user) return;
+  if(!await signedIn()) return checkAccess();
   try{
     let all=[];
     for(let from=0;;from+=1000){
@@ -195,11 +207,13 @@ function refresh(){
 async function start(){
   if(!window.supabase || SUPABASE_URL.startsWith("PASTE")){ $("#app").innerHTML="<p>Not connected. Check the internet and the Supabase values in index.html.</p>"; return; }
   sb=supabase.createClient(SUPABASE_URL,SUPABASE_KEY);   // stays signed in until Sign out
-  const {data}=await sb.auth.getSession();
   const cache=read("gateCache");
-  if(cache?.user && (data.session || !navigator.onLine)){
+  if(cache?.user){
     user=cache.user; db=cache.db; saved=rows(); render(); resetIdle(); status(); sync();
-  } else if(data.session) await enter(data.session.user.id); else render();
+  } else {
+    const {data}=await sb.auth.getSession();
+    if(data.session) await enter(data.session.user.id); else render();
+  }
   sb.channel("records").on("postgres_changes",{event:"*",schema:"public",table:"records"},()=>{
     clearTimeout(start.t); start.t=setTimeout(()=>{ if(user) queue=queue.then(load); },500);
   }).subscribe();
@@ -208,7 +222,7 @@ async function start(){
 async function enter(id){
   const res=await sb.from("officers").select("*").eq("user_id",id).maybeSingle();
   if(!res.data){ alert(res.error?res.error.message:"This account is not on the officer list."); if(!res.error) await sb.auth.signOut(); return render(); }
-  user=res.data; view="gate"; filter=""; await load(); resetIdle(); render();
+  user=res.data; view="gate"; filter=""; await load(); resetIdle(); render(); queue=queue.then(flush);
 }
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => "&#"+c.charCodeAt(0)+";");
@@ -668,4 +682,3 @@ if("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch
 </script>
 </body>
 </html>
-
