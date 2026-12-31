@@ -416,13 +416,33 @@ function settingsScreen(){
   const box=(id,label,on)=>`<label class="row"><span class="info">${label}</span><input type="checkbox" id="${id}" ${on?"checked":""}></label>`;
   $("main").innerHTML=`<h2>Settings</h2>${box("sDark","Dark mode",isDark())}${box("sLarge","Larger text",prefs.large)}${box("sFocus","Jump to search after check-in",prefs.focus)}
     <label class="row"><span class="info">Check-in banner</span><select id="sBanner">${[[2,"2 seconds"],[3,"3 seconds"],[5,"5 seconds"],[0,"Off (terminated still shows)"]].map(([v,l])=>`<option value="${v}" ${prefs.banner===v?"selected":""}>${l}</option>`).join("")}</select></label>
-    <p>These apply to this device only.</p>`;
+    <p>These apply to this device only.</p>
+    <form id="pwForm" class="box"><b>Change password</b>
+    <input name="cur" type="password" placeholder="Current password" autocomplete="current-password" required>
+    <input name="p1" type="password" placeholder="New password (8 or more)" minlength="8" autocomplete="new-password" required>
+    <input name="p2" type="password" placeholder="New password again" minlength="8" autocomplete="new-password" required>
+    <button class="go">Change password</button></form>`;
+  $("#pwForm").onsubmit=changePassword;
   $("main").onchange=e=>{
     const k={sDark:"dark",sLarge:"large",sFocus:"focus",sBanner:"banner"}[e.target.id]; if(!k) return;
     prefs[k]=k==="banner"?Number(e.target.value):e.target.checked;
     try{ localStorage.setItem("gatePrefs",JSON.stringify(prefs)); }catch(x){}
     applyPrefs();
   };
+}
+
+async function changePassword(e){
+  e.preventDefault();
+  const form=e.target, x=form.elements;
+  if(!navigator.onLine) return alert("Connect to the internet to change your password.");
+  if(x.p1.value!==x.p2.value) return alert("The new passwords do not match.");
+  const {data}=await sb.auth.getSession();
+  if(!data.session) return alert("Sign in again, then change your password.");
+  const check=await sb.auth.signInWithPassword({email:data.session.user.email,password:x.cur.value});
+  if(check.error) return alert("Not changed: "+check.error.message);
+  const res=await sb.auth.updateUser({password:x.p1.value});
+  if(res.error) return alert("Not changed: "+res.error.message);
+  form.reset(); note("Changed their password"); alert("Password changed.");
 }
 
 /* ===== CHECK-IN BANNER ===== */
